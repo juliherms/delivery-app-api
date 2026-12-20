@@ -1,0 +1,289 @@
+# CLAUDE.md — API de Delivery de Pedidos
+
+Este arquivo orienta o Claude (e qualquer pessoa que entrar no projeto) sobre o propósito, as regras de negócio, a arquitetura e as convenções desta API. **Leia antes de gerar ou alterar código.**
+
+---
+
+## 1. Visão geral
+
+API REST de delivery que:
+
+- Lista **restaurantes cadastrados** e seus **produtos agrupados por categoria**, com preço.
+- Permite que **clientes cadastrados** façam pedidos.
+- Aceita pagamento em **dinheiro na entrega**, **PIX** ou **cartão de crédito** (PIX e cartão são **simulados**, ver seção 6).
+- Permite **acompanhar o status** do pedido até a entrega.
+
+### Perfis de usuário
+
+| Perfil | O que faz |
+|---|---|
+| `CLIENTE` | Cadastra-se, navega no cardápio, faz pedidos, paga e acompanha a entrega |
+| `RESTAURANTE` | Mantém categorias e produtos, aceita/recusa e prepara pedidos |
+| `ENTREGADOR` | Aceita entregas disponíveis e atualiza o status da entrega |
+| `ADMIN` | Aprova/bloqueia restaurantes e entregadores, gerencia a plataforma |
+
+---
+
+## 2. Stack
+
+- **Java 21** (use records, `sealed`, pattern matching e text blocks quando fizer sentido)
+- **Quarkus** (versão LTS mais recente)
+  - `quarkus-rest` + `quarkus-rest-jackson` — endpoints REST
+  - `quarkus-hibernate-orm-panache` — persistência (padrão **Repository**, não Active Record)
+  - `quarkus-jdbc-postgresql` — driver
+  - `quarkus-flyway` — migrações de banco
+  - `quarkus-hibernate-validator` — validação de entrada
+  - `quarkus-smallrye-jwt` + `quarkus-smallrye-jwt-build` — autenticação JWT
+  - `quarkus-elytron-security-common` — hash de senha (bcrypt)
+  - `quarkus-smallrye-openapi` — documentação OpenAPI/Swagger UI
+  - `quarkus-smallrye-health` — health checks
+  - `quarkus-scheduler` — confirmação assíncrona dos pagamentos simulados
+- **PostgreSQL 16**
+- **Maven** (wrapper `./mvnw`)
+- Testes: **JUnit 5**, **RestAssured**, **Quarkus Dev Services** (sobe o PostgreSQL via Testcontainers automaticamente)
+
+---
+
+## 3. Comandos
+
+```bash
+./mvnw quarkus:dev                 # roda em modo dev (Dev Services sobe o PostgreSQL)
+./mvnw test                        # testes unitários e de integração
+./mvnw verify                      # build completo + testes
+./mvnw package -Dquarkus.package.jar.type=uber-jar   # gera o jar
+```
+
+- Swagger UI: `http://localhost:8080/q/swagger-ui`
+- Health: `http://localhost:8080/q/health`
+
+---
+
+## 4. Arquitetura
+
+**Monólito modular** organizado por domínio (não por camada técnica). Cada módulo tem suas próprias camadas internas:
+
+```
+src/main/java/br/com/delivery/
+├── cliente/          # cadastro e endereços do cliente
+├── restaurante/      # restaurantes, categorias, produtos (cardápio)
+├── pedido/           # carrinho → pedido, itens, máquina de estados
+├── pagamento/        # pagamento (dinheiro, PIX e cartão simulados)
+├── entrega/          # entregadores e acompanhamento da entrega
+├── auth/             # login, emissão de JWT, papéis
+└── shared/           # exceções, tratamento de erros, utilitários de dinheiro
+
+Dentro de cada módulo:
+├── api/              # Resources (JAX-RS) + DTOs de request/response (records)
+├── domain/           # entidades, enums, regras de negócio
+├── application/      # services / casos de uso (@ApplicationScoped, @Transactional)
+└── infra/            # repositories (PanacheRepository), integrações
+```
+
+### Regras de arquitetura
+
+- **Resources não contêm regra de negócio**: só recebem, validam e delegam ao service.
+- **Nunca exponha entidades JPA na API**: use DTOs (`record`) de entrada e saída.
+- Um módulo **não acessa o repository de outro módulo**; chama o service dele.
+- `@Transactional` fica na camada `application`, nunca no Resource.
+- A comunicação entre módulos para eventos (ex.: "pagamento aprovado") usa **CDI Events** (`Event<T>` / `@Observes`), para manter o baixo acoplamento.
+
+---
+
+## 5. Modelo de domínio
+
+### Entidades principais
+
+- **Usuario**: id, nome, email (único), senhaHash, perfil (`CLIENTE` | `RESTAURANTE` | `ENTREGADOR` | `ADMIN`), ativo, criadoEm
+- **Cliente**: usuario, cpf (único), telefone, enderecos (1..N)
+- **Endereco**: logradouro, numero, complemento, bairro, cidade, uf, cep
+- **Restaurante**: usuario (dono), nome, cnpj (único), endereco, taxaEntrega, status (`PENDENTE_APROVACAO` | `ATIVO` | `BLOQUEADO`), aberto
+- **Categoria**: restaurante, nome, ordemExibicao
+- **Produto**: categoria, nome, descricao, preco, disponivel
+- **Entregador**: usuario, cpf, veiculo, status (`PENDENTE_APROVACAO` | `ATIVO` | `BLOQUEADO`), disponivel
+- **Pedido**: cliente, restaurante, entregador (opcional), enderecoEntrega (cópia), itens, subtotal, taxaEntrega, total, formaPagamento, status, criadoEm
+- **ItemPedido**: produto, nomeProduto (cópia), precoUnitario (cópia), quantidade, observacao, subtotal
+- **Pagamento**: pedido, forma (`DINHEIRO` | `PIX` | `CARTAO_CREDITO`), status, valor, trocoPara (só dinheiro), codigoPix (simulado), ultimos4DigitosCartao, transacaoId
+- **HistoricoStatusPedido**: pedido, statusAnterior, statusNovo, alteradoPor, alteradoEm
+
+### Regras de negócio
+
+**Cardápio**
+- A listagem pública mostra apenas restaurantes `ATIVO` e produtos `disponivel = true`.
+- Produtos são retornados **agrupados por categoria**, na ordem de `ordemExibicao`.
+- Só o dono do restaurante (ou `ADMIN`) altera o cardápio dele.
+
+**Cadastro de cliente**
+- Pedido só pode ser feito por usuário autenticado com perfil `CLIENTE`.
+- Email e CPF são únicos; o CPF deve ser validado (dígitos verificadores).
+- Senha: mínimo de 8 caracteres e armazenada **somente** como hash bcrypt.
+
+**Pedido**
+- Todos os itens de um pedido pertencem a **um único restaurante**.
+- O restaurante precisa estar `ATIVO` e `aberto` no momento do pedido.
+- **O preço é sempre calculado no servidor** a partir do cadastro do produto; nunca confie em preço enviado pelo cliente.
+- Preço, nome do produto e endereço de entrega são **copiados** para o pedido (snapshot), para que alterações futuras no cardápio não mudem pedidos antigos.
+- `total = soma(itens) + taxaEntrega`.
+- O cliente só pode **cancelar** enquanto o status for `AGUARDANDO_PAGAMENTO` ou `CONFIRMADO`.
+
+**Dinheiro**
+- Use `BigDecimal` com escala 2 e `RoundingMode.HALF_EVEN`. **Nunca `double`/`float`.**
+- No banco: `NUMERIC(10,2)`.
+
+### Máquina de estados do pedido
+
+```
+AGUARDANDO_PAGAMENTO ──► CONFIRMADO ──► EM_PREPARO ──► PRONTO_PARA_RETIRADA ──► SAIU_PARA_ENTREGA ──► ENTREGUE
+        │                    │              │
+        └──► CANCELADO ◄─────┴──────────────┘ (restaurante pode recusar até EM_PREPARO)
+```
+
+| Transição | Quem pode fazer |
+|---|---|
+| `AGUARDANDO_PAGAMENTO → CONFIRMADO` | Sistema (pagamento aprovado) |
+| `CONFIRMADO → EM_PREPARO` | Restaurante |
+| `EM_PREPARO → PRONTO_PARA_RETIRADA` | Restaurante |
+| `PRONTO_PARA_RETIRADA → SAIU_PARA_ENTREGA` | Entregador (ao aceitar e retirar) |
+| `SAIU_PARA_ENTREGA → ENTREGUE` | Entregador |
+| `* → CANCELADO` | Cliente (até `CONFIRMADO`), Restaurante (até `EM_PREPARO`), Sistema (pagamento recusado/expirado), Admin |
+
+- A máquina de estados fica **no domínio** (ex.: método `pedido.avancarPara(novoStatus, ator)`), que lança exceção em transição inválida.
+- **Toda** transição grava um registro em `HistoricoStatusPedido`.
+- Pedido em **dinheiro** nasce direto como `CONFIRMADO` (pagamento `PENDENTE` até a entrega; vira `PAGO` quando o pedido chega a `ENTREGUE`).
+
+---
+
+## 6. Pagamentos (simulados)
+
+Este projeto **não integra gateway real**. Os pagamentos PIX e cartão são simulados, mas a implementação deve ficar atrás de uma interface, para facilitar uma troca futura:
+
+```java
+public interface ProcessadorPagamento {
+    boolean suporta(FormaPagamento forma);
+    ResultadoPagamento processar(Pagamento pagamento);
+}
+```
+
+| Forma | Comportamento simulado |
+|---|---|
+| `DINHEIRO` | Sem processamento. Se `trocoPara` for informado, deve ser ≥ total. |
+| `PIX` | Gera um `codigoPix` fake (copia-e-cola) e fica `PENDENTE`. Um job do `quarkus-scheduler` aprova após ~10s. Expira em 15 min → pedido `CANCELADO`. Também existe o endpoint `POST /pagamentos/{id}/simular-confirmacao` (somente no perfil `dev`/`test`). |
+| `CARTAO_CREDITO` | Aprovação síncrona. **Regra de teste:** um cartão terminado em `0000` é **recusado**; os demais são aprovados. |
+
+**Nunca persista** o número completo do cartão nem o CVV, nem mesmo na simulação. Guarde só os 4 últimos dígitos e a bandeira.
+
+Status de pagamento: `PENDENTE` → `APROVADO` | `RECUSADO` | `EXPIRADO`. Um pagamento aprovado dispara um CDI Event que confirma o pedido.
+
+---
+
+## 7. Endpoints (contrato inicial)
+
+Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTime`).
+
+**Públicos**
+- `POST /auth/login` → JWT
+- `POST /clientes` → cadastro de cliente
+- `GET /restaurantes?cidade=&nome=&page=&size=`
+- `GET /restaurantes/{id}/cardapio` → categorias com produtos e preços
+
+**Cliente** (`CLIENTE`)
+- `GET|PUT /clientes/me`, `POST /clientes/me/enderecos`
+- `POST /pedidos` → cria pedido + pagamento
+- `GET /pedidos` (meus pedidos), `GET /pedidos/{id}`
+- `GET /pedidos/{id}/status` → status atual + histórico
+- `GET /pedidos/{id}/acompanhamento` → **SSE** (`text/event-stream`) com as mudanças de status em tempo real
+- `POST /pedidos/{id}/cancelar`
+
+**Restaurante** (`RESTAURANTE`)
+- CRUD `/restaurantes/me/categorias` e `/restaurantes/me/produtos`
+- `PATCH /restaurantes/me/abertura` (abrir/fechar)
+- `GET /restaurantes/me/pedidos?status=`
+- `POST /restaurantes/me/pedidos/{id}/aceitar|pronto|recusar`
+
+**Entregador** (`ENTREGADOR`)
+- `POST /entregadores` (cadastro), `PATCH /entregadores/me/disponibilidade`
+- `GET /entregas/disponiveis`
+- `POST /entregas/{pedidoId}/aceitar|entregue`
+
+**Admin** (`ADMIN`)
+- `PATCH /admin/restaurantes/{id}/status`, `PATCH /admin/entregadores/{id}/status`
+- `GET /admin/pedidos`
+
+### Convenções de API
+
+- Listagens são **paginadas** (`page`, `size`, padrão 20, máximo 100) e retornam `{ content, page, size, totalElements }`.
+- Erros seguem o **RFC 7807 (Problem Details)**: `type`, `title`, `status`, `detail`, `errors[]` (para validação).
+- Códigos: `201` + header `Location` na criação, `204` sem corpo, `400` validação, `401` sem token, `403` sem permissão, `404` não encontrado, `409` conflito/transição inválida, `422` regra de negócio violada.
+- Use `@RolesAllowed` em todos os endpoints protegidos e **verifique a posse do recurso** (o cliente só vê os próprios pedidos; o restaurante só vê os pedidos dele).
+
+---
+
+## 8. Banco de dados
+
+- Toda alteração de schema é feita **apenas via Flyway** (`src/main/resources/db/migration/V{n}__descricao.sql`). Nunca use `hibernate-orm.database.generation=update`.
+- Tabelas e colunas em `snake_case`, nomes no singular (`pedido`, `item_pedido`).
+- PKs `BIGINT GENERATED ALWAYS AS IDENTITY`; IDs expostos na API podem ser `UUID` (coluna `codigo`) para não vazar sequência.
+- Crie índices para FKs e para os filtros mais comuns (`pedido.status`, `pedido.cliente_id`, `pedido.restaurante_id`).
+- Use `@Version` em `Pedido` e `Pagamento` (lock otimista) para evitar transições concorrentes.
+- Seeds de desenvolvimento ficam em `src/main/resources/import-dev.sql` (somente no perfil `dev`).
+
+---
+
+## 9. Segurança
+
+- JWT assinado (RS256), com expiração de 1h; claims: `sub` (id do usuário), `groups` (perfil), `email`.
+- Chaves nunca são versionadas; em dev, gere-as em `src/main/resources/` e coloque-as no `.gitignore`.
+- Nunca logue senha, token, dados de cartão ou CPF completo (mascarar: `***.456.789-**`).
+- Valide toda entrada com Bean Validation nos DTOs (`@NotBlank`, `@Positive`, `@Email`, `@Size` etc.).
+
+---
+
+## 10. Testes
+
+- Todo caso de uso novo precisa de teste.
+- **Domínio** (máquina de estados, cálculo de total, regras de pagamento): testes unitários puros, sem Quarkus.
+- **API**: `@QuarkusTest` + RestAssured, contra o PostgreSQL do Dev Services (não use H2).
+- Cenários obrigatórios do pedido: fluxo feliz até `ENTREGUE`, cartão recusado (`0000`), PIX expirado, transição inválida (`409`), cliente acessando pedido de outro (`403`/`404`), restaurante fechado (`422`).
+- Nomeie os testes descrevendo o comportamento: `deveCancelarPedidoQuandoPixExpirar()`.
+
+---
+
+## 11. Convenções de código
+
+- Código, nomes de classes, métodos e tabelas em **português** (domínio de negócio); termos técnicos consagrados ficam em inglês (`Resource`, `Repository`, `Service`, `DTO`).
+- DTOs como `record` com sufixo `Request`/`Response` (ex.: `CriarPedidoRequest`, `PedidoResponse`).
+- Injeção por construtor (sem `@Inject` em campo).
+- Exceções de negócio estendem `NegocioException` e são convertidas para Problem Details por um `ExceptionMapper` em `shared`.
+- Sem Lombok.
+- Logs estruturados (JSON em produção) e com o `codigo` do pedido nos logs de pedido/pagamento.
+
+---
+
+## 12. Como o Claude deve trabalhar neste projeto
+
+1. Antes de implementar, confira se a mudança respeita a **máquina de estados** (seção 5) e as **regras de pagamento** (seção 6).
+2. Ao criar uma entidade nova, crie junto a **migration Flyway**, o **DTO** e os **testes**.
+3. Rode `./mvnw test` antes de dar uma tarefa por concluída.
+4. Não adicione dependências fora da seção 2 sem justificar.
+5. Se uma regra de negócio estiver ambígua, **pergunte** em vez de assumir, e atualize este arquivo com a decisão tomada.
+
+---
+
+## 13. Fora do escopo (por enquanto)
+
+- Integração com gateway de pagamento real
+- Cálculo de frete por distância (a taxa de entrega é fixa por restaurante)
+- Rastreamento por GPS do entregador
+- Cupons, avaliações e notificações push
+- Front-end / app mobile
+
+
+## Agent skills
+
+### Issue tracker
+Issues live in GitHub Issues (via the `gh` CLI). External PRs are not a triage surface. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+Default vocabulary: `needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+Single-context: one `CONTEXT.md` and `docs/adr/` at the root. See `docs/agents/domain.md`.
