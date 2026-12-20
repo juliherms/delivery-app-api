@@ -16,6 +16,14 @@ public class NegocioException extends RuntimeException {
         return new NegocioException(409, "Conflito", detalhe);
     }
 
+    public static NegocioException requisicaoInvalida(String detalhe) {
+        return new NegocioException(400, "Dados inválidos", detalhe);
+    }
+
+    public static NegocioException regraViolada(String detalhe) {
+        return new NegocioException(422, "Regra de negócio violada", detalhe);
+    }
+
     public static NegocioException naoAutenticado(String detalhe) {
         return new NegocioException(401, "Não autenticado", detalhe);
     }

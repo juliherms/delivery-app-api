@@ -3,6 +3,7 @@ package br.com.juliherms.entrega.api;
 import br.com.juliherms.entrega.application.EntregadorService;
 import jakarta.annotation.security.PermitAll;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -24,7 +25,7 @@ public class EntregadorResource {
 
     @POST
     @PermitAll
-    public Response cadastrar(@Valid CadastrarEntregadorRequest request) {
+    public Response cadastrar(@NotNull(message = "Corpo da requisição é obrigatório") @Valid CadastrarEntregadorRequest request) {
         var entregador = service.cadastrar(request);
         return Response.created(URI.create("/entregadores/" + entregador.getCodigo()))
                 .entity(EntregadorResponse.de(entregador)).build();

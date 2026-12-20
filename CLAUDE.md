@@ -108,9 +108,15 @@ Dentro de cada módulo:
 ### Regras de negócio
 
 **Cardápio**
-- A listagem pública mostra apenas restaurantes `ATIVO` e produtos `disponivel = true`.
-- Produtos são retornados **agrupados por categoria**, na ordem de `ordemExibicao`.
-- Só o dono do restaurante (ou `ADMIN`) altera o cardápio dele.
+- A listagem pública mostra apenas restaurantes `ATIVO` (**inclusive os fechados**, com o campo `aberto`) e, no cardápio, apenas produtos `disponivel = true`.
+- O cardápio de um restaurante que não está `ATIVO` retorna `404`.
+- Produtos são retornados **agrupados por categoria**, na ordem de `ordemExibicao` (empate por nome). `ordemExibicao` é inteiro ≥ 0, opcional, e empates são aceitos.
+- Busca em `GET /restaurantes`: `nome` e `cidade` por "contém", sem diferenciar maiúsculas nem acentos, ordenada por nome.
+- Só o dono do restaurante altera o cardápio dele (o `ADMIN` não edita cardápio nesta fase).
+- Dono `PENDENTE_APROVACAO` pode montar o cardápio, mas **não pode abrir** o restaurante (`aberto = true` só com `ATIVO`, senão `422`).
+- Produto: preço > 0 e ≤ 99999999.99; nome único dentro da categoria (`409`); descrição até 500 caracteres. Produto é apagado de vez; categoria só pode ser apagada se estiver vazia (`422`).
+- O `ADMIN` faz `PENDENTE_APROVACAO → ATIVO | BLOQUEADO` e `ATIVO ↔ BLOQUEADO`, nunca volta a pendente. **Bloquear fecha o restaurante** (`aberto = false`) e não cancela pedidos em andamento; só impede pedidos novos.
+- Recursos são identificados na URL pelo `codigo` (UUID), nunca pelo id numérico.
 
 **Cadastro de cliente**
 - Pedido só pode ser feito por usuário autenticado com perfil `CLIENTE`.
@@ -123,7 +129,13 @@ Dentro de cada módulo:
 - **O preço é sempre calculado no servidor** a partir do cadastro do produto; nunca confie em preço enviado pelo cliente.
 - Preço, nome do produto e endereço de entrega são **copiados** para o pedido (snapshot), para que alterações futuras no cardápio não mudem pedidos antigos.
 - `total = soma(itens) + taxaEntrega`.
-- O cliente só pode **cancelar** enquanto o status for `AGUARDANDO_PAGAMENTO` ou `CONFIRMADO`.
+- O cliente só pode **cancelar** enquanto o status for `AGUARDANDO_PAGAMENTO` ou `CONFIRMADO` (ou seja, antes de o restaurante aceitar); depois disso, `409`.
+- Criação (`POST /pedidos`): de 1 a 30 itens diferentes; `quantidade` de 1 a 20; `observacao` até 200 caracteres; o mesmo produto em duas linhas retorna `400`. Produto inexistente retorna `404`; produto indisponível ou de outro restaurante retorna `422`.
+- `enderecoEntrega` é opcional no corpo do pedido (mesmos campos do cadastro); se omitido, usa o primeiro endereço do cliente. O pedido guarda a cópia do endereço usado.
+- Não há idempotência: enviar o mesmo pedido duas vezes cria dois pedidos.
+- **Recusa e cancelamento exigem `motivo`**, gravado em `HistoricoStatusPedido` e visível ao cliente. O restaurante recusa ou cancela em `CONFIRMADO` e em `EM_PREPARO`; o Admin cancela qualquer pedido que não esteja `ENTREGUE` nem `CANCELADO`. Transição inválida retorna `409`.
+- Recurso de outro cliente ou restaurante retorna `404`. Listagens de pedidos são paginadas, do mais novo para o mais antigo.
+- `ItemPedido.produto` é chave anulável (`ON DELETE SET NULL`): apagar um produto já vendido não quebra o histórico, porque o item guarda cópia de nome e preço.
 
 **Dinheiro**
 - Use `BigDecimal` com escala 2 e `RoundingMode.HALF_EVEN`. **Nunca `double`/`float`.**
@@ -149,7 +161,7 @@ AGUARDANDO_PAGAMENTO ──► CONFIRMADO ──► EM_PREPARO ──► PRONTO_
 
 - A máquina de estados fica **no domínio** (ex.: método `pedido.avancarPara(novoStatus, ator)`), que lança exceção em transição inválida.
 - **Toda** transição grava um registro em `HistoricoStatusPedido`.
-- Pedido em **dinheiro** nasce direto como `CONFIRMADO` (pagamento `PENDENTE` até a entrega; vira `PAGO` quando o pedido chega a `ENTREGUE`).
+- Pedido em **dinheiro** nasce direto como `CONFIRMADO` (pagamento `PENDENTE` até a entrega; vira `PAGO` quando o pedido chega a `ENTREGUE`, na fatia 5). Se o pedido for cancelado antes, o pagamento em dinheiro vira `CANCELADO`. `trocoPara` menor que o total retorna `422`.
 
 ---
 
@@ -172,7 +184,7 @@ public interface ProcessadorPagamento {
 
 **Nunca persista** o número completo do cartão nem o CVV, nem mesmo na simulação. Guarde só os 4 últimos dígitos e a bandeira.
 
-Status de pagamento: `PENDENTE` → `APROVADO` | `RECUSADO` | `EXPIRADO`; `APROVADO` → `ESTORNADO` (simulado, imediato) quando o pedido é cancelado. Um pagamento aprovado dispara um CDI Event que confirma o pedido.
+Status de pagamento: `PENDENTE` → `APROVADO` | `RECUSADO` | `EXPIRADO`; dinheiro: `PENDENTE` → `PAGO` (na entrega) | `CANCELADO` (pedido cancelado); `APROVADO` → `ESTORNADO` (simulado, imediato) quando o pedido é cancelado. Um pagamento aprovado dispara um CDI Event que confirma o pedido.
 
 ---
 
@@ -192,7 +204,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - `POST /pedidos` → cria pedido + pagamento
 - `GET /pedidos` (meus pedidos), `GET /pedidos/{id}`
 - `GET /pedidos/{id}/status` → status atual + histórico
-- `GET /pedidos/{id}/acompanhamento` → **SSE** (`text/event-stream`) com as mudanças de status em tempo real
+- `GET /pedidos/{id}/acompanhamento` → **SSE** (`text/event-stream`) com as mudanças de status em tempo real (**fora das fatias 3 a 5**; por ora o acompanhamento é `GET /pedidos/{id}/status`)
 - `POST /pedidos/{id}/cancelar`
 
 **Restaurante** (`RESTAURANTE`)
@@ -207,13 +219,14 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - `POST /entregas/{pedidoId}/aceitar|retirar|entregue`
 
 **Admin** (`ADMIN`)
-- `PATCH /admin/restaurantes/{id}/status`, `PATCH /admin/entregadores/{id}/status`
-- `GET /admin/pedidos`
+- `PATCH /admin/restaurantes/{codigo}/status`, `PATCH /admin/entregadores/{codigo}/status` (o de restaurante na fatia 2; o de entregador na fatia 5)
+- `GET /admin/pedidos?status=`, `POST /admin/pedidos/{codigo}/cancelar` (exige `motivo`)
 
 ### Convenções de API
 
 - Listagens são **paginadas** (`page`, `size`, padrão 20, máximo 100) e retornam `{ content, page, size, totalElements }`.
 - Erros seguem o **RFC 7807 (Problem Details)**: `type`, `title`, `status`, `detail`, `errors[]` (para validação).
+  Isso vale para **todo** erro de entrada: JSON malformado, tipo errado, enum inválido (`400`, título "Corpo da requisição inválido", sem expor classes internas) e corpo ausente (`400`, `errors[].campo = "corpo"`). Todo parâmetro de corpo de um Resource é `@NotNull @Valid`.
 - Códigos: `201` + header `Location` na criação, `204` sem corpo, `400` validação, `401` sem token, `403` sem permissão, `404` não encontrado, `409` conflito/transição inválida, `422` regra de negócio violada.
 - Use `@RolesAllowed` em todos os endpoints protegidos e **verifique a posse do recurso** (o cliente só vê os próprios pedidos; o restaurante só vê os pedidos dele).
 
@@ -246,7 +259,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - Todo caso de uso novo precisa de teste.
 - **Domínio** (máquina de estados, cálculo de total, regras de pagamento): testes unitários puros, sem Quarkus.
 - **API**: `@QuarkusTest` + RestAssured, contra o PostgreSQL do Dev Services (não use H2).
-- Cenários obrigatórios do pedido: fluxo feliz até `ENTREGUE`, cartão recusado (`0000`), PIX expirado, transição inválida (`409`), cliente acessando pedido de outro (`403`/`404`), restaurante fechado (`422`).
+- Cenários obrigatórios do pedido: fluxo feliz até `PRONTO_PARA_RETIRADA` (fatia 3) e até `ENTREGUE` (fatia 5), cartão recusado (`0000`), PIX expirado, transição inválida (`409`), cliente acessando pedido de outro (`403`/`404`), restaurante fechado (`422`).
 - Nomeie os testes descrevendo o comportamento: `deveCancelarPedidoQuandoPixExpirar()`.
 
 ---

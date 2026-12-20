@@ -22,6 +22,14 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 
 **Produto** — item vendável do cardápio, com preço e disponibilidade.
 
+**Abertura** — estado do restaurante que indica se ele está recebendo pedidos agora (aberto ou fechado); só um restaurante aprovado pode abrir.
+
+**Bloqueio** — decisão do Admin que tira um restaurante ou entregador de operação; um restaurante bloqueado fecha, sai da listagem e deixa de receber pedidos novos, sem cancelar os em andamento.
+
+**Disponibilidade (do produto)** — indica se o produto pode ser pedido agora; produto indisponível não aparece no cardápio público.
+
+**Ordem de exibição** — posição de uma categoria no cardápio; categorias com a mesma ordem aparecem por nome.
+
 **Pedido** — compra de um cliente em um único restaurante, com itens, taxa de entrega, forma de pagamento e status. _Avoid_: ordem, compra.
 
 **Item do pedido** — produto, quantidade e observação dentro de um pedido, com nome e preço copiados no momento da compra.
@@ -33,6 +41,8 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 **Status do pedido** — etapa do pedido na jornada: aguardando pagamento, confirmado, em preparo, pronto para retirada, entregador atribuído, saiu para entrega, entregue ou cancelado.
 
 **Histórico de status** — registro de cada mudança de status do pedido, com quem fez, quando e, em recusa ou cancelamento, o motivo.
+
+**Motivo** — justificativa obrigatória informada ao recusar ou cancelar um pedido, registrada no histórico e visível ao cliente.
 
 **Aceite (do restaurante)** — ato do restaurante de aceitar um pedido confirmado e iniciar o preparo; vale para todas as formas de pagamento, inclusive dinheiro.
 
@@ -50,7 +60,7 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 
 **Pagamento** — cobrança de um pedido, com forma, valor e status. PIX e cartão são simulados.
 
-**Status do pagamento** — pendente, aprovado, recusado, expirado, estornado ou, no caso de dinheiro, pago ao ser entregue.
+**Status do pagamento** — pendente, aprovado, recusado, expirado ou estornado; no dinheiro, pendente até a entrega, quando fica pago, ou cancelado se o pedido for cancelado antes.
 
 **Troco para** — valor em dinheiro com que o cliente pretende pagar, para o entregador levar troco.
 

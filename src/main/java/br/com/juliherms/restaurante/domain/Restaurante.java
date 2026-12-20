@@ -2,6 +2,7 @@ package br.com.juliherms.restaurante.domain;
 
 import br.com.juliherms.auth.domain.Usuario;
 import br.com.juliherms.shared.Endereco;
+import br.com.juliherms.shared.NegocioException;
 import br.com.juliherms.shared.StatusAprovacao;
 import jakarta.persistence.CascadeType;
 import jakarta.persistence.Entity;
@@ -62,4 +63,33 @@ public class Restaurante {
     public BigDecimal getTaxaEntrega() { return taxaEntrega; }
     public StatusAprovacao getStatus() { return status; }
     public boolean isAberto() { return aberto; }
+
+    /** Só um restaurante aprovado (ATIVO) pode abrir. */
+    public void abrir() {
+        if (status != StatusAprovacao.ATIVO) {
+            throw NegocioException.regraViolada("Só um restaurante ATIVO pode ser aberto.");
+        }
+        this.aberto = true;
+    }
+
+    public void fechar() {
+        this.aberto = false;
+    }
+
+    /**
+     * PENDENTE_APROVACAO pode ir para ATIVO ou BLOQUEADO; ATIVO e BLOQUEADO alternam entre si.
+     * Nunca volta a PENDENTE_APROVACAO. Bloquear fecha o restaurante; reativar não reabre.
+     */
+    public void alterarStatus(StatusAprovacao novo) {
+        if (novo == status) {
+            throw NegocioException.conflito("O restaurante já está " + status + ".");
+        }
+        if (novo == StatusAprovacao.PENDENTE_APROVACAO) {
+            throw NegocioException.conflito("Um restaurante não volta para PENDENTE_APROVACAO.");
+        }
+        this.status = novo;
+        if (novo == StatusAprovacao.BLOQUEADO) {
+            this.aberto = false;
+        }
+    }
 }

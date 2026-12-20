@@ -27,6 +27,12 @@ public class UsuarioService {
         return email.trim().toLowerCase(Locale.ROOT);
     }
 
+    @Transactional
+    public Usuario buscarPorCodigo(java.util.UUID codigo) {
+        return repository.buscarPorCodigo(codigo)
+                .orElseThrow(() -> NegocioException.naoEncontrado("Usuário não encontrado."));
+    }
+
     /** Participa da transação do chamador; se o cadastro posterior falhar, o usuário também é desfeito. */
     @Transactional
     public Usuario criar(String nome, String email, String senha, Perfil perfil) {

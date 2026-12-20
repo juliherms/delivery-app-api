@@ -29,6 +29,37 @@ public class TratamentoErros {
         return resposta(400, corpo);
     }
 
+    /** Tipo errado ou enum inválido. Prioridade alta para substituir o mapper embutido do Quarkus, que expõe atributos internos. */
+    @ServerExceptionMapper(priority = 1000)
+    public RestResponse<ProblemDetails> tipoInvalido(tools.jackson.databind.exc.MismatchedInputException e) {
+        return corpoInvalido();
+    }
+
+    @ServerExceptionMapper
+    public RestResponse<ProblemDetails> jackson(tools.jackson.core.JacksonException e) {
+        return corpoInvalido();
+    }
+
+    /** Erros HTTP do JAX-RS (JSON malformado, 404 de path param, 415...) também saem como Problem Details. */
+    @ServerExceptionMapper
+    public RestResponse<ProblemDetails> http(jakarta.ws.rs.WebApplicationException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof tools.jackson.core.JacksonException) {
+                return corpoInvalido();
+            }
+        }
+        int status = e.getResponse().getStatus();
+        var razao = jakarta.ws.rs.core.Response.Status.fromStatusCode(status);
+        String titulo = razao != null ? razao.getReasonPhrase() : "Erro";
+        return resposta(status, new ProblemDetails("about:blank", titulo, status, null, null));
+    }
+
+    private static RestResponse<ProblemDetails> corpoInvalido() {
+        var corpo = new ProblemDetails("about:blank", "Corpo da requisição inválido", 400,
+                "O corpo da requisição não é um JSON válido para esta operação.", null);
+        return resposta(400, corpo);
+    }
+
     private static RestResponse<ProblemDetails> resposta(int status, ProblemDetails corpo) {
         return RestResponse.ResponseBuilder.<ProblemDetails>create(status).entity(corpo).type(PROBLEM_JSON).build();
     }
@@ -42,6 +73,16 @@ public class TratamentoErros {
                     sb.append('.');
                 }
                 sb.append(no.getName());
+            }
+        }
+        if (sb.isEmpty()) {
+            // Violação em parâmetro de query/path (ex.: size > 100): usa o nome do parâmetro.
+            for (Path.Node no : v.getPropertyPath()) {
+                if (no.getKind() == jakarta.validation.ElementKind.PARAMETER && no.getName() != null) {
+                    sb.setLength(0);
+                    // O parâmetro do corpo da requisição se chama "request" nos resources.
+                    sb.append("request".equals(no.getName()) ? "corpo" : no.getName());
+                }
             }
         }
         return sb.isEmpty() ? "corpo" : sb.toString();
