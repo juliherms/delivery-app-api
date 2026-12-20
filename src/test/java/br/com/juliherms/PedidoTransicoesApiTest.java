@@ -272,6 +272,8 @@ class PedidoTransicoesApiTest {
         UUID usuarioDoCliente = UUID.fromString(sub(cli.token()));
 
         // o Hibernate marca a transação como rollback-only ao falhar; o commit final lança RollbackException (esperado)
+        // as asserções de dentro ficam num holder: o assertThrows externo engoliria qualquer falha delas
+        var conflito = new java.util.concurrent.atomic.AtomicReference<NegocioException>();
         assertThrows(QuarkusTransactionException.class, () -> QuarkusTransaction.requiringNew().run(() -> {
             var carregado = em.createQuery("select p from Pedido p where p.codigo = :c", Pedido.class)
                     .setParameter("c", UUID.fromString(codigo)).getSingleResult();
@@ -280,11 +282,15 @@ class PedidoTransicoesApiTest {
             // outra "operação" altera e confirma enquanto esta transação ainda segura a versão antiga
             Api.enviar("POST", loja.dono().token(), rota(codigo, "aceitar"), null).statusCode(200);
 
-            var e = assertThrows(NegocioException.class,
-                    () -> pedidos.cancelarComoCliente(usuarioDoCliente, UUID.fromString(codigo), "estado antigo"));
-            assertEquals(409, e.getStatus());
-            assertTrue(e.getMessage().contains("alterado por outra operação"), e.getMessage());
+            try {
+                pedidos.cancelarComoCliente(usuarioDoCliente, UUID.fromString(codigo), "estado antigo");
+            } catch (NegocioException e) {
+                conflito.set(e);
+            }
         }));
+        org.junit.jupiter.api.Assertions.assertNotNull(conflito.get(), "esperava NegocioException (409) pelo conflito de versão");
+        assertEquals(409, conflito.get().getStatus());
+        assertTrue(conflito.get().getMessage().contains("alterado por outra operação"), conflito.get().getMessage());
 
         // o vencedor (aceite) permanece; o perdedor não deixou rastro
         Api.get(cli.token(), "/pedidos/" + codigo + "/status").body("status", equalTo("EM_PREPARO"))
