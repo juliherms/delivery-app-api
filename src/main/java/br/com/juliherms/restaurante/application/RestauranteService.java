@@ -57,6 +57,12 @@ public class RestauranteService {
     }
 
     @Transactional
+    public Restaurante buscarPorCodigo(UUID codigo) {
+        return repository.buscarPorCodigo(codigo)
+                .orElseThrow(() -> NegocioException.naoEncontrado("Restaurante não encontrado."));
+    }
+
+    @Transactional
     public Restaurante alterarAbertura(UUID codigoUsuario, boolean aberto) {
         var restaurante = buscarDoDono(codigoUsuario);
         if (aberto) {

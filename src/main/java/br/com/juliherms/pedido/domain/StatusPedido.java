@@ -1,0 +1,6 @@
+package br.com.juliherms.pedido.domain;
+
+public enum StatusPedido {
+    AGUARDANDO_PAGAMENTO, CONFIRMADO, EM_PREPARO, PRONTO_PARA_RETIRADA,
+    ENTREGADOR_ATRIBUIDO, SAIU_PARA_ENTREGA, ENTREGUE, CANCELADO
+}

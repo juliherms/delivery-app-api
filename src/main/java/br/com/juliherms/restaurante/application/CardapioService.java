@@ -147,6 +147,19 @@ public class CardapioService {
         return new CardapioResponse(RestauranteResumoResponse.de(restaurante), resultado);
     }
 
+    /** Para o módulo de pedido: produtos pelos códigos; código inexistente retorna 404. */
+    @Transactional
+    public java.util.Map<UUID, Produto> produtosPorCodigo(java.util.Collection<UUID> codigos) {
+        var achados = new java.util.HashMap<UUID, Produto>();
+        produtos.porCodigos(codigos).forEach(p -> achados.put(p.getCodigo(), p));
+        for (UUID codigo : codigos) {
+            if (!achados.containsKey(codigo)) {
+                throw NegocioException.naoEncontrado("Produto não encontrado: " + codigo + ".");
+            }
+        }
+        return achados;
+    }
+
     // ---------- auxiliares
 
     private Categoria categoriaDoDono(UUID dono, UUID codigo) {

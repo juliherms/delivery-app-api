@@ -16,6 +16,10 @@ public class ProdutoRepository implements PanacheRepository<Produto> {
         return find("codigo = ?1 and categoria.restaurante.id = ?2", codigo, restauranteId).firstResultOptional();
     }
 
+    public List<Produto> porCodigos(java.util.Collection<UUID> codigos) {
+        return list("codigo in ?1", codigos);
+    }
+
     public boolean categoriaTemProdutos(Long categoriaId) {
         return count("categoria.id", categoriaId) > 0;
     }
