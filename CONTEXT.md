@@ -1,0 +1,59 @@
+# Contexto de domínio — Delivery
+
+Glossário da linguagem do domínio. Sem detalhes de implementação.
+
+**Usuário** — pessoa com acesso à plataforma, identificada por email único e com exatamente um perfil.
+
+**Perfil** — papel do usuário na plataforma: Cliente, Restaurante, Entregador ou Admin.
+
+**Cliente** — usuário que navega no cardápio, faz pedidos, paga e acompanha a entrega.
+
+**Restaurante** — estabelecimento cadastrado por um usuário dono, que mantém o cardápio e prepara pedidos. _Avoid_: loja, estabelecimento.
+
+**Entregador** — usuário que aceita pedidos prontos, retira no restaurante e entrega ao cliente.
+
+**Admin** — usuário da plataforma que aprova ou bloqueia restaurantes e entregadores.
+
+**Aprovação** — decisão do Admin que torna um restaurante ou entregador recém-cadastrado apto a operar; antes dela, ele fica pendente.
+
+**Cardápio** — conjunto de categorias de um restaurante, cada uma com seus produtos e preços.
+
+**Categoria** — agrupamento de produtos dentro do cardápio de um restaurante, com ordem de exibição.
+
+**Produto** — item vendável do cardápio, com preço e disponibilidade.
+
+**Pedido** — compra de um cliente em um único restaurante, com itens, taxa de entrega, forma de pagamento e status. _Avoid_: ordem, compra.
+
+**Item do pedido** — produto, quantidade e observação dentro de um pedido, com nome e preço copiados no momento da compra.
+
+**Taxa de entrega** — valor cobrado do cliente pela entrega, definido pelo restaurante.
+
+**Total** — soma dos itens do pedido mais a taxa de entrega.
+
+**Status do pedido** — etapa do pedido na jornada: aguardando pagamento, confirmado, em preparo, pronto para retirada, entregador atribuído, saiu para entrega, entregue ou cancelado.
+
+**Histórico de status** — registro de cada mudança de status do pedido, com quem fez, quando e, em recusa ou cancelamento, o motivo.
+
+**Aceite (do restaurante)** — ato do restaurante de aceitar um pedido confirmado e iniciar o preparo; vale para todas as formas de pagamento, inclusive dinheiro.
+
+**Recusa** — ato do restaurante de rejeitar um pedido antes do preparo; exige motivo e cancela o pedido.
+
+**Cancelamento** — encerramento do pedido antes da entrega, por cliente, restaurante, sistema ou admin; exige motivo.
+
+**Reserva (de entrega)** — ato do entregador de aceitar um pedido pronto, ficando atribuído a ele, ainda sem ter retirado.
+
+**Retirada** — ato do entregador de buscar o pedido reservado no restaurante e sair para entregar.
+
+**Entrega** — etapa em que o pedido está com o entregador, da reserva até a conclusão.
+
+**Forma de pagamento** — como o cliente paga: dinheiro na entrega, PIX ou cartão de crédito.
+
+**Pagamento** — cobrança de um pedido, com forma, valor e status. PIX e cartão são simulados.
+
+**Status do pagamento** — pendente, aprovado, recusado, expirado, estornado ou, no caso de dinheiro, pago ao ser entregue.
+
+**Troco para** — valor em dinheiro com que o cliente pretende pagar, para o entregador levar troco.
+
+**Estorno** — devolução simulada do valor de um pagamento aprovado quando o pedido é cancelado.
+
+**Snapshot** — cópia de preço, nome ou endereço guardada no pedido para que mudanças posteriores no cardápio ou no cadastro não alterem pedidos antigos.
