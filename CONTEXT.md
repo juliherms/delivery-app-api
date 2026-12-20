@@ -60,10 +60,19 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 
 **Pagamento** — cobrança de um pedido, com forma, valor e status. PIX e cartão são simulados.
 
-**Status do pagamento** — pendente, aprovado, recusado, expirado ou estornado; no dinheiro, pendente até a entrega, quando fica pago, ou cancelado se o pedido for cancelado antes.
+**Status do pagamento** — pendente, aprovado, recusado, expirado, estornado ou cancelado (PIX ou dinheiro desistido antes de pagar); no dinheiro, pendente até a entrega, quando fica pago, ou cancelado se o pedido for cancelado antes.
 
 **Troco para** — valor em dinheiro com que o cliente pretende pagar, para o entregador levar troco.
 
 **Estorno** — devolução simulada do valor de um pagamento aprovado quando o pedido é cancelado.
 
 **Snapshot** — cópia de preço, nome ou endereço guardada no pedido para que mudanças posteriores no cardápio ou no cadastro não alterem pedidos antigos.
+
+**Código PIX** — texto copia-e-cola fictício gerado para um pedido pago por PIX; o cliente o "paga" até a expiração.
+
+**Expiração do PIX** — fim do prazo de 15 minutos sem pagamento: o pagamento fica expirado e o pedido é cancelado pelo Sistema.
+
+**Recusa do cartão** — resultado simulado de um cartão terminado em 0000: o pedido é criado já cancelado pelo Sistema e o pagamento fica recusado.
+
+**Aguardando pagamento** — status do pedido PIX entre a criação e a aprovação do pagamento; o restaurante ainda não o vê.
+
