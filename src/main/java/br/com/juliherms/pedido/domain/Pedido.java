@@ -65,7 +65,10 @@ public class Pedido {
     protected Pedido() {
     }
 
-    /** O pedido em dinheiro nasce CONFIRMADO. Preço, nome, taxa e endereço são copiados (snapshot). */
+    /**
+     * O pedido em dinheiro nasce CONFIRMADO; PIX e cartão nascem AGUARDANDO_PAGAMENTO até o pagamento ser processado.
+     * Preço, nome, taxa e endereço são copiados (snapshot).
+     */
     public static Pedido criar(Cliente cliente, Restaurante restaurante, Endereco enderecoEntrega,
             FormaPagamento forma, List<ItemPedido> itens) {
         var p = new Pedido();
@@ -74,7 +77,7 @@ public class Pedido {
         p.restaurante = restaurante;
         p.enderecoEntrega = enderecoEntrega;
         p.formaPagamento = forma;
-        p.status = StatusPedido.CONFIRMADO;
+        p.status = forma == FormaPagamento.DINHEIRO ? StatusPedido.CONFIRMADO : StatusPedido.AGUARDANDO_PAGAMENTO;
         p.criadoEm = OffsetDateTime.now();
         for (var item : itens) {
             item.vincular(p);
@@ -84,7 +87,7 @@ public class Pedido {
                 .setScale(2, RoundingMode.HALF_EVEN);
         p.taxaEntrega = restaurante.getTaxaEntrega();
         p.total = p.subtotal.add(p.taxaEntrega).setScale(2, RoundingMode.HALF_EVEN);
-        p.historico.add(new HistoricoStatusPedido(p, null, StatusPedido.CONFIRMADO, Ator.CLIENTE,
+        p.historico.add(new HistoricoStatusPedido(p, null, p.status, Ator.CLIENTE,
                 cliente.getUsuario().getId(), null));
         return p;
     }
@@ -107,15 +110,17 @@ public class Pedido {
 
     private static boolean permitida(StatusPedido de, StatusPedido para, Ator ator) {
         return switch (para) {
+            case CONFIRMADO -> ator == Ator.SISTEMA && de == StatusPedido.AGUARDANDO_PAGAMENTO;
             case EM_PREPARO -> ator == Ator.RESTAURANTE && de == StatusPedido.CONFIRMADO;
             case PRONTO_PARA_RETIRADA -> ator == Ator.RESTAURANTE && de == StatusPedido.EM_PREPARO;
             case CANCELADO -> switch (ator) {
                 case CLIENTE -> de == StatusPedido.AGUARDANDO_PAGAMENTO || de == StatusPedido.CONFIRMADO;
                 case RESTAURANTE -> de == StatusPedido.CONFIRMADO || de == StatusPedido.EM_PREPARO;
                 case ADMIN -> de != StatusPedido.ENTREGUE && de != StatusPedido.CANCELADO;
+                case SISTEMA -> de == StatusPedido.AGUARDANDO_PAGAMENTO;
                 default -> false;
             };
-            // ENTREGADOR_ATRIBUIDO, SAIU_PARA_ENTREGA e ENTREGUE chegam na fatia 5; AGUARDANDO_PAGAMENTO, na fatia 4.
+            // ENTREGADOR_ATRIBUIDO, SAIU_PARA_ENTREGA e ENTREGUE chegam na fatia 5.
             default -> false;
         };
     }

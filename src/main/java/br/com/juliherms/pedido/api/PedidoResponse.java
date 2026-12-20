@@ -1,5 +1,6 @@
 package br.com.juliherms.pedido.api;
 
+import br.com.juliherms.pagamento.domain.Bandeira;
 import br.com.juliherms.pagamento.domain.FormaPagamento;
 import br.com.juliherms.pagamento.domain.Pagamento;
 import br.com.juliherms.pagamento.domain.StatusPagamento;
@@ -31,8 +32,9 @@ public record PedidoResponse(UUID codigo, RestauranteRef restaurante, ClienteRef
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    public record PagamentoResponse(FormaPagamento forma, StatusPagamento status, BigDecimal valor,
-            BigDecimal trocoPara) {
+    public record PagamentoResponse(UUID codigo, FormaPagamento forma, StatusPagamento status, BigDecimal valor,
+            BigDecimal trocoPara, String codigoPix, OffsetDateTime expiraEm, String ultimos4Digitos,
+            Bandeira bandeira) {
     }
 
     public static PedidoResponse de(Pedido p, Pagamento pagamento, boolean incluirCliente) {
@@ -44,8 +46,9 @@ public record PedidoResponse(UUID codigo, RestauranteRef restaurante, ClienteRef
                 cliente, p.getStatus(), p.getFormaPagamento(),
                 p.getItens().stream().map(PedidoResponse::item).toList(),
                 EnderecoResponse.de(p.getEnderecoEntrega()), p.getSubtotal(), p.getTaxaEntrega(), p.getTotal(),
-                pagamento == null ? null : new PagamentoResponse(pagamento.getForma(), pagamento.getStatus(),
-                        pagamento.getValor(), pagamento.getTrocoPara()),
+                pagamento == null ? null : new PagamentoResponse(pagamento.getCodigo(), pagamento.getForma(),
+                        pagamento.getStatus(), pagamento.getValor(), pagamento.getTrocoPara(), pagamento.getCodigoPix(),
+                        pagamento.getExpiraEm(), pagamento.getUltimos4Digitos(), pagamento.getBandeira()),
                 p.getCriadoEm());
     }
 

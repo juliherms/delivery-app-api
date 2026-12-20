@@ -93,6 +93,32 @@ class PedidoDominioTest {
         assertEquals(Ator.CLIENTE, h.getAlteradoPor());
     }
 
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(value = FormaPagamento.class, names = {"PIX", "CARTAO_CREDITO"})
+    void deveNascerAguardandoPagamentoQuandoAFormaNaoEDinheiro(FormaPagamento forma) {
+        var r = restaurante("0");
+        var p = Pedido.criar(cliente(), r, ENDERECO, forma, List.of(ItemPedido.de(produto(r, "Pizza", "10.00"), 1, null)));
+
+        assertEquals(StatusPedido.AGUARDANDO_PAGAMENTO, p.getStatus());
+        assertEquals(1, p.getHistorico().size());
+        assertNull(p.getHistorico().get(0).getStatusAnterior());
+        assertEquals(StatusPedido.AGUARDANDO_PAGAMENTO, p.getHistorico().get(0).getStatusNovo());
+        assertEquals(Ator.CLIENTE, p.getHistorico().get(0).getAlteradoPor());
+    }
+
+    @Test
+    void deveRegistrarOSistemaComoAutorDaConfirmacaoEDoCancelamentoPorPagamento() {
+        var r = restaurante("0");
+        var confirmado = Pedido.criar(cliente(), r, ENDERECO, FormaPagamento.PIX, List.of(ItemPedido.de(produto(r, "Pizza", "10.00"), 1, null)));
+        confirmado.avancarPara(StatusPedido.CONFIRMADO, Ator.SISTEMA, null, null);
+        assertEquals(Ator.SISTEMA, confirmado.getHistorico().get(1).getAlteradoPor());
+        assertNull(confirmado.getHistorico().get(1).getAlteradoPorUsuarioId());
+
+        var recusado = Pedido.criar(cliente(), r, ENDERECO, FormaPagamento.CARTAO_CREDITO, List.of(ItemPedido.de(produto(r, "Pizza", "10.00"), 1, null)));
+        recusado.avancarPara(StatusPedido.CANCELADO, Ator.SISTEMA, null, "pagamento recusado");
+        assertEquals("pagamento recusado", recusado.getHistorico().get(1).getMotivo());
+    }
+
     @Test
     void deveManterPrecoENomeCopiadosQuandoOProdutoMudaDepois() {
         var r = restaurante("5.00");
@@ -129,6 +155,9 @@ class PedidoDominioTest {
         // cliente: antes do aceite
         s.add(new Transicao(StatusPedido.AGUARDANDO_PAGAMENTO, StatusPedido.CANCELADO, Ator.CLIENTE));
         s.add(new Transicao(StatusPedido.CONFIRMADO, StatusPedido.CANCELADO, Ator.CLIENTE));
+        // sistema: pagamento aprovado confirma; recusado ou expirado cancela
+        s.add(new Transicao(StatusPedido.AGUARDANDO_PAGAMENTO, StatusPedido.CONFIRMADO, Ator.SISTEMA));
+        s.add(new Transicao(StatusPedido.AGUARDANDO_PAGAMENTO, StatusPedido.CANCELADO, Ator.SISTEMA));
         // restaurante: recusa ou cancela até EM_PREPARO
         s.add(new Transicao(StatusPedido.CONFIRMADO, StatusPedido.CANCELADO, Ator.RESTAURANTE));
         s.add(new Transicao(StatusPedido.EM_PREPARO, StatusPedido.CANCELADO, Ator.RESTAURANTE));

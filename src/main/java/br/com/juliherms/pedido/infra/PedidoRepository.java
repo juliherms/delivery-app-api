@@ -22,8 +22,10 @@ public class PedidoRepository implements PanacheRepository<Pedido> {
         return find("codigo = ?1 and cliente.id = ?2", codigo, clienteId).firstResultOptional();
     }
 
+    /** O restaurante só enxerga pedidos já pagos: AGUARDANDO_PAGAMENTO "não existe" para ele. */
     public Optional<Pedido> buscarDoRestaurante(UUID codigo, Long restauranteId) {
-        return find("codigo = ?1 and restaurante.id = ?2", codigo, restauranteId).firstResultOptional();
+        return find("codigo = ?1 and restaurante.id = ?2 and status <> ?3", codigo, restauranteId,
+                StatusPedido.AGUARDANDO_PAGAMENTO).firstResultOptional();
     }
 
     /** Filtros opcionais; do mais novo para o mais antigo. */
@@ -37,6 +39,8 @@ public class PedidoRepository implements PanacheRepository<Pedido> {
         if (restauranteId != null) {
             condicoes.add("restaurante.id = :restauranteId");
             params.put("restauranteId", restauranteId);
+            condicoes.add("status <> :aguardando");
+            params.put("aguardando", StatusPedido.AGUARDANDO_PAGAMENTO);
         }
         if (status != null) {
             condicoes.add("status = :status");

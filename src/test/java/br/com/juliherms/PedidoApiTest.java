@@ -217,18 +217,6 @@ class PedidoApiTest {
     }
 
     @Test
-    void deveRetornar422ParaPixECartaoAteAFatia4() {
-        var loja = Cenarios.loja();
-        var cli = Cenarios.cliente();
-        for (String forma : List.of("PIX", "CARTAO_CREDITO")) {
-            Api.enviar("POST", cli.token(), "/pedidos", Cenarios.pedido(loja.dono().codigo(), forma,
-                    List.of(Cenarios.item(loja.margherita(), 1, null)))).statusCode(422)
-                    .body("detail", containsString("ainda não disponível"));
-        }
-        Api.get(cli.token(), "/pedidos").body("totalElements", equalTo(0));
-    }
-
-    @Test
     void deveValidarOTrocoContraOTotal() {
         var loja = Cenarios.loja();
         var cli = Cenarios.cliente();
