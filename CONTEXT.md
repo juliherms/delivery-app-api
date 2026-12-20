@@ -22,6 +22,14 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 
 **Produto** — item vendável do cardápio, com preço e disponibilidade.
 
+**Abertura** — estado do restaurante que indica se ele está recebendo pedidos agora (aberto ou fechado); só um restaurante aprovado pode abrir.
+
+**Bloqueio** — decisão do Admin que tira um restaurante ou entregador de operação; um restaurante bloqueado fecha, sai da listagem e deixa de receber pedidos novos, sem cancelar os em andamento.
+
+**Disponibilidade (do produto)** — indica se o produto pode ser pedido agora; produto indisponível não aparece no cardápio público.
+
+**Ordem de exibição** — posição de uma categoria no cardápio; categorias com a mesma ordem aparecem por nome.
+
 **Pedido** — compra de um cliente em um único restaurante, com itens, taxa de entrega, forma de pagamento e status. _Avoid_: ordem, compra.
 
 **Item do pedido** — produto, quantidade e observação dentro de um pedido, com nome e preço copiados no momento da compra.

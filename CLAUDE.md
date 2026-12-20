@@ -108,9 +108,15 @@ Dentro de cada módulo:
 ### Regras de negócio
 
 **Cardápio**
-- A listagem pública mostra apenas restaurantes `ATIVO` e produtos `disponivel = true`.
-- Produtos são retornados **agrupados por categoria**, na ordem de `ordemExibicao`.
-- Só o dono do restaurante (ou `ADMIN`) altera o cardápio dele.
+- A listagem pública mostra apenas restaurantes `ATIVO` (**inclusive os fechados**, com o campo `aberto`) e, no cardápio, apenas produtos `disponivel = true`.
+- O cardápio de um restaurante que não está `ATIVO` retorna `404`.
+- Produtos são retornados **agrupados por categoria**, na ordem de `ordemExibicao` (empate por nome). `ordemExibicao` é inteiro ≥ 0, opcional, e empates são aceitos.
+- Busca em `GET /restaurantes`: `nome` e `cidade` por "contém", sem diferenciar maiúsculas nem acentos, ordenada por nome.
+- Só o dono do restaurante altera o cardápio dele (o `ADMIN` não edita cardápio nesta fase).
+- Dono `PENDENTE_APROVACAO` pode montar o cardápio, mas **não pode abrir** o restaurante (`aberto = true` só com `ATIVO`, senão `422`).
+- Produto: preço > 0 e ≤ 99999999.99; nome único dentro da categoria (`409`); descrição até 500 caracteres. Produto é apagado de vez; categoria só pode ser apagada se estiver vazia (`422`).
+- O `ADMIN` faz `PENDENTE_APROVACAO → ATIVO | BLOQUEADO` e `ATIVO ↔ BLOQUEADO`, nunca volta a pendente. **Bloquear fecha o restaurante** (`aberto = false`) e não cancela pedidos em andamento; só impede pedidos novos.
+- Recursos são identificados na URL pelo `codigo` (UUID), nunca pelo id numérico.
 
 **Cadastro de cliente**
 - Pedido só pode ser feito por usuário autenticado com perfil `CLIENTE`.
@@ -207,7 +213,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - `POST /entregas/{pedidoId}/aceitar|retirar|entregue`
 
 **Admin** (`ADMIN`)
-- `PATCH /admin/restaurantes/{id}/status`, `PATCH /admin/entregadores/{id}/status`
+- `PATCH /admin/restaurantes/{codigo}/status`, `PATCH /admin/entregadores/{codigo}/status` (o de restaurante na fatia 2; o de entregador na fatia 5)
 - `GET /admin/pedidos`
 
 ### Convenções de API
