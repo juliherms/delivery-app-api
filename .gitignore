@@ -94,3 +94,10 @@ desktop.ini
 # Claude Code (local, per-user)
 .claude/settings.local.json
 .scratch/
+
+# Chaves JWT de desenvolvimento
+src/main/resources/privateKey.pem
+src/main/resources/publicKey.pem
+
+# Chaves JWT usadas somente nos testes (nao sao segredos): versionadas para o clone novo rodar os testes
+!src/test/resources/jwt-test-*.pem

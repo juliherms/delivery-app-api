@@ -38,7 +38,7 @@ API REST de delivery que:
   - `quarkus-smallrye-openapi` — documentação OpenAPI/Swagger UI
   - `quarkus-smallrye-health` — health checks
   - `quarkus-scheduler` — confirmação assíncrona dos pagamentos simulados
-- **PostgreSQL 16**
+- **PostgreSQL 16** (os testes e o modo dev fixam `postgres:16` no Dev Services)
 - **Maven** (wrapper `./mvnw`)
 - Testes: **JUnit 5**, **RestAssured**, **Quarkus Dev Services** (sobe o PostgreSQL via Testcontainers automaticamente)
 
@@ -63,7 +63,7 @@ API REST de delivery que:
 **Monólito modular** organizado por domínio (não por camada técnica). Cada módulo tem suas próprias camadas internas:
 
 ```
-src/main/java/br/com/delivery/
+src/main/java/br/com/juliherms/
 ├── cliente/          # cadastro e endereços do cliente
 ├── restaurante/      # restaurantes, categorias, produtos (cardápio)
 ├── pedido/           # carrinho → pedido, itens, máquina de estados
@@ -132,7 +132,7 @@ Dentro de cada módulo:
 ### Máquina de estados do pedido
 
 ```
-AGUARDANDO_PAGAMENTO ──► CONFIRMADO ──► EM_PREPARO ──► PRONTO_PARA_RETIRADA ──► SAIU_PARA_ENTREGA ──► ENTREGUE
+AGUARDANDO_PAGAMENTO ──► CONFIRMADO ──► EM_PREPARO ──► PRONTO_PARA_RETIRADA ──► ENTREGADOR_ATRIBUIDO ──► SAIU_PARA_ENTREGA ──► ENTREGUE
         │                    │              │
         └──► CANCELADO ◄─────┴──────────────┘ (restaurante pode recusar até EM_PREPARO)
 ```
@@ -142,9 +142,10 @@ AGUARDANDO_PAGAMENTO ──► CONFIRMADO ──► EM_PREPARO ──► PRONTO_
 | `AGUARDANDO_PAGAMENTO → CONFIRMADO` | Sistema (pagamento aprovado) |
 | `CONFIRMADO → EM_PREPARO` | Restaurante |
 | `EM_PREPARO → PRONTO_PARA_RETIRADA` | Restaurante |
-| `PRONTO_PARA_RETIRADA → SAIU_PARA_ENTREGA` | Entregador (ao aceitar e retirar) |
+| `PRONTO_PARA_RETIRADA → ENTREGADOR_ATRIBUIDO` | Entregador (ao aceitar a entrega; reserva o pedido, com lock otimista contra aceite duplo) |
+| `ENTREGADOR_ATRIBUIDO → SAIU_PARA_ENTREGA` | Entregador (ao retirar no restaurante) |
 | `SAIU_PARA_ENTREGA → ENTREGUE` | Entregador |
-| `* → CANCELADO` | Cliente (até `CONFIRMADO`), Restaurante (até `EM_PREPARO`), Sistema (pagamento recusado/expirado), Admin |
+| `* → CANCELADO` (exige `motivo`, gravado no histórico) | Cliente (até `CONFIRMADO`), Restaurante (até `EM_PREPARO`), Sistema (pagamento recusado/expirado), Admin |
 
 - A máquina de estados fica **no domínio** (ex.: método `pedido.avancarPara(novoStatus, ator)`), que lança exceção em transição inválida.
 - **Toda** transição grava um registro em `HistoricoStatusPedido`.
@@ -171,7 +172,7 @@ public interface ProcessadorPagamento {
 
 **Nunca persista** o número completo do cartão nem o CVV, nem mesmo na simulação. Guarde só os 4 últimos dígitos e a bandeira.
 
-Status de pagamento: `PENDENTE` → `APROVADO` | `RECUSADO` | `EXPIRADO`. Um pagamento aprovado dispara um CDI Event que confirma o pedido.
+Status de pagamento: `PENDENTE` → `APROVADO` | `RECUSADO` | `EXPIRADO`; `APROVADO` → `ESTORNADO` (simulado, imediato) quando o pedido é cancelado. Um pagamento aprovado dispara um CDI Event que confirma o pedido.
 
 ---
 
@@ -180,6 +181,7 @@ Status de pagamento: `PENDENTE` → `APROVADO` | `RECUSADO` | `EXPIRADO`. Um pag
 Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTime`).
 
 **Públicos**
+- `POST /restaurantes` → cadastro de restaurante com dono (nasce `PENDENTE_APROVACAO`; o primeiro `ADMIN` vem de seed/variável de ambiente)
 - `POST /auth/login` → JWT
 - `POST /clientes` → cadastro de cliente
 - `GET /restaurantes?cidade=&nome=&page=&size=`
@@ -197,12 +199,12 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - CRUD `/restaurantes/me/categorias` e `/restaurantes/me/produtos`
 - `PATCH /restaurantes/me/abertura` (abrir/fechar)
 - `GET /restaurantes/me/pedidos?status=`
-- `POST /restaurantes/me/pedidos/{id}/aceitar|pronto|recusar`
+- `POST /restaurantes/me/pedidos/{id}/aceitar|pronto|recusar` (`recusar` exige `motivo`; aceitar vale para todas as formas de pagamento)
 
 **Entregador** (`ENTREGADOR`)
 - `POST /entregadores` (cadastro), `PATCH /entregadores/me/disponibilidade`
 - `GET /entregas/disponiveis`
-- `POST /entregas/{pedidoId}/aceitar|entregue`
+- `POST /entregas/{pedidoId}/aceitar|retirar|entregue`
 
 **Admin** (`ADMIN`)
 - `PATCH /admin/restaurantes/{id}/status`, `PATCH /admin/entregadores/{id}/status`
@@ -230,7 +232,9 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 
 ## 9. Segurança
 
-- JWT assinado (RS256), com expiração de 1h; claims: `sub` (id do usuário), `groups` (perfil), `email`.
+- JWT assinado (RS256), com expiração de 1h; claims: `sub` (`codigo` UUID do usuário, não o id numérico, para não vazar a sequência), `groups` (perfil), `email`.
+- Os testes usam um par de chaves próprio em `src/test/resources/jwt-test-*.pem` (versionado, só para teste); o par de dev em `src/main/resources/` fica fora do git.
+- Erros de persistência só viram `409` quando forem violação de UNIQUE (SQLState `23505`); qualquer outra falha segue como erro real.
 - Chaves nunca são versionadas; em dev, gere-as em `src/main/resources/` e coloque-as no `.gitignore`.
 - Nunca logue senha, token, dados de cartão ou CPF completo (mascarar: `***.456.789-**`).
 - Valide toda entrada com Bean Validation nos DTOs (`@NotBlank`, `@Positive`, `@Email`, `@Size` etc.).
@@ -265,6 +269,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 3. Rode `./mvnw test` antes de dar uma tarefa por concluída.
 4. Não adicione dependências fora da seção 2 sem justificar.
 5. Se uma regra de negócio estiver ambígua, **pergunte** em vez de assumir, e atualize este arquivo com a decisão tomada.
+6. **Idioma:** todos os agentes (inclusive subagentes e skills como `/align`, `/setup` e `/triage`) devem fazer **perguntas ao usuário em português (pt-BR)**.
 
 ---
 

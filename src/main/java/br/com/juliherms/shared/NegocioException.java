@@ -1,0 +1,34 @@
+package br.com.juliherms.shared;
+
+/** Exceção de regra de negócio, convertida em Problem Details (RFC 7807). */
+public class NegocioException extends RuntimeException {
+
+    private final int status;
+    private final String titulo;
+
+    public NegocioException(int status, String titulo, String detalhe) {
+        super(detalhe);
+        this.status = status;
+        this.titulo = titulo;
+    }
+
+    public static NegocioException conflito(String detalhe) {
+        return new NegocioException(409, "Conflito", detalhe);
+    }
+
+    public static NegocioException naoAutenticado(String detalhe) {
+        return new NegocioException(401, "Não autenticado", detalhe);
+    }
+
+    public static NegocioException naoEncontrado(String detalhe) {
+        return new NegocioException(404, "Não encontrado", detalhe);
+    }
+
+    public int getStatus() {
+        return status;
+    }
+
+    public String getTitulo() {
+        return titulo;
+    }
+}
