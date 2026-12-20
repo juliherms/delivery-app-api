@@ -89,6 +89,20 @@ public final class Dados {
         return m;
     }
 
+    public static Map<String, Object> restaurante(String email, String cnpj, String nomeRestaurante, String cidade) {
+        var m = restaurante(email, cnpj);
+        m.put("nomeRestaurante", nomeRestaurante);
+        var e = endereco();
+        e.put("cidade", cidade);
+        m.put("endereco", e);
+        return m;
+    }
+
+    /** Prefixo único para isolar os dados de um teste num banco compartilhado. */
+    public static String marca() {
+        return UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+    }
+
     public static Map<String, Object> login(String email, String senha) {
         return Map.of("email", email, "senha", senha);
     }
