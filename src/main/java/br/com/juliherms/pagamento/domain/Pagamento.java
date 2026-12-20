@@ -34,10 +34,15 @@ public class Pagamento {
     }
 
     /** Dinheiro na entrega: fica PENDENTE; sem processamento. Se informado, o troco deve cobrir o valor. */
-    public static Pagamento dinheiro(Long pedidoId, BigDecimal valor, BigDecimal trocoPara) {
-        if (trocoPara != null && trocoPara.compareTo(valor) < 0) {
+    /** O troco informado precisa cobrir o total; validado antes de gravar o pedido. */
+    public static void validarTroco(BigDecimal total, BigDecimal trocoPara) {
+        if (trocoPara != null && trocoPara.compareTo(total) < 0) {
             throw NegocioException.regraViolada("O valor para troco deve ser maior ou igual ao total do pedido.");
         }
+    }
+
+    public static Pagamento dinheiro(Long pedidoId, BigDecimal valor, BigDecimal trocoPara) {
+        validarTroco(valor, trocoPara);
         var p = new Pagamento();
         p.pedidoId = pedidoId;
         p.forma = FormaPagamento.DINHEIRO;

@@ -4,6 +4,7 @@ import br.com.juliherms.auth.application.UsuarioService;
 import br.com.juliherms.cliente.application.ClienteService;
 import br.com.juliherms.pagamento.application.PagamentoService;
 import br.com.juliherms.pagamento.domain.FormaPagamento;
+import br.com.juliherms.pagamento.domain.Pagamento;
 import br.com.juliherms.pedido.api.CriarPedidoRequest;
 import br.com.juliherms.pedido.api.PedidoResponse;
 import br.com.juliherms.pedido.api.PedidoResumoResponse;
@@ -23,6 +24,7 @@ import br.com.juliherms.shared.Violacoes;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
+import java.util.ArrayList;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 
@@ -71,22 +73,23 @@ public class PedidoService {
         if (!restaurante.isAberto()) {
             throw NegocioException.regraViolada("O restaurante está fechado.");
         }
-        var itens = new java.util.ArrayList<ItemPedido>();
-        for (var pedido : request.itens()) {
-            var produto = produtos.get(pedido.produtoCodigo());
+        var itens = new ArrayList<ItemPedido>();
+        for (var linha : request.itens()) {
+            var produto = produtos.get(linha.produtoCodigo());
             if (!produto.getCategoria().getRestaurante().getId().equals(restaurante.getId())) {
                 throw NegocioException.regraViolada("O produto " + produto.getCodigo() + " não pertence ao restaurante.");
             }
             if (!produto.isDisponivel()) {
                 throw NegocioException.regraViolada("O produto " + produto.getCodigo() + " está indisponível.");
             }
-            itens.add(ItemPedido.de(produto, pedido.quantidade(), pedido.observacao()));
+            itens.add(ItemPedido.de(produto, linha.quantidade(), linha.observacao()));
         }
 
         Endereco entrega = request.enderecoEntrega() != null
                 ? request.enderecoEntrega().paraEntidade()
                 : copiaDe(cliente.getEnderecos().get(0));
         var pedido = Pedido.criar(cliente, restaurante, entrega, request.formaPagamento(), itens);
+        Pagamento.validarTroco(pedido.getTotal(), request.trocoPara());
         repository.persistAndFlush(pedido);
         var pagamento = pagamentos.criarDinheiro(pedido.getId(), pedido.getTotal(), request.trocoPara());
         LOG.infof("Pedido criado codigo=%s restaurante=%s total=%s", pedido.getCodigo(), restaurante.getCodigo(), pedido.getTotal());
