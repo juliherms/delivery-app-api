@@ -7,10 +7,13 @@ import br.com.juliherms.restaurante.domain.Restaurante;
 import br.com.juliherms.restaurante.infra.RestauranteRepository;
 import br.com.juliherms.shared.Documentos;
 import br.com.juliherms.shared.NegocioException;
+import br.com.juliherms.shared.Pagina;
+import br.com.juliherms.shared.StatusAprovacao;
 import br.com.juliherms.shared.Violacoes;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
+import java.util.UUID;
 import org.jboss.logging.Logger;
 
 @ApplicationScoped
@@ -45,5 +48,41 @@ public class RestauranteService {
         }
         LOG.infof("Restaurante cadastrado codigo=%s", restaurante.getCodigo());
         return restaurante;
+    }
+
+    @Transactional
+    public Restaurante buscarDoDono(UUID codigoUsuario) {
+        return repository.buscarPorDono(codigoUsuario)
+                .orElseThrow(() -> NegocioException.naoEncontrado("Restaurante não encontrado."));
+    }
+
+    @Transactional
+    public Restaurante alterarAbertura(UUID codigoUsuario, boolean aberto) {
+        var restaurante = buscarDoDono(codigoUsuario);
+        if (aberto) {
+            restaurante.abrir();
+        } else {
+            restaurante.fechar();
+        }
+        return restaurante;
+    }
+
+    @Transactional
+    public Restaurante alterarStatus(UUID codigo, StatusAprovacao novo) {
+        var restaurante = repository.buscarPorCodigo(codigo)
+                .orElseThrow(() -> NegocioException.naoEncontrado("Restaurante não encontrado."));
+        restaurante.alterarStatus(novo);
+        LOG.infof("Restaurante %s agora está %s", codigo, novo);
+        return restaurante;
+    }
+
+    @Transactional
+    public Pagina<Restaurante> listarParaAdmin(StatusAprovacao status, int pagina, int tamanho) {
+        return repository.listarPorStatus(status, pagina, tamanho);
+    }
+
+    @Transactional
+    public Pagina<Restaurante> pesquisarAtivos(String nome, String cidade, int pagina, int tamanho) {
+        return repository.pesquisarAtivos(nome, cidade, pagina, tamanho);
     }
 }

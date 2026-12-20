@@ -220,6 +220,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 
 - Listagens são **paginadas** (`page`, `size`, padrão 20, máximo 100) e retornam `{ content, page, size, totalElements }`.
 - Erros seguem o **RFC 7807 (Problem Details)**: `type`, `title`, `status`, `detail`, `errors[]` (para validação).
+  Isso vale para **todo** erro de entrada: JSON malformado, tipo errado, enum inválido (`400`, título "Corpo da requisição inválido", sem expor classes internas) e corpo ausente (`400`, `errors[].campo = "corpo"`). Todo parâmetro de corpo de um Resource é `@NotNull @Valid`.
 - Códigos: `201` + header `Location` na criação, `204` sem corpo, `400` validação, `401` sem token, `403` sem permissão, `404` não encontrado, `409` conflito/transição inválida, `422` regra de negócio violada.
 - Use `@RolesAllowed` em todos os endpoints protegidos e **verifique a posse do recurso** (o cliente só vê os próprios pedidos; o restaurante só vê os pedidos dele).
 

@@ -4,6 +4,7 @@ import br.com.juliherms.cliente.application.ClienteService;
 import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.POST;
@@ -31,7 +32,7 @@ public class ClienteResource {
 
     @POST
     @PermitAll
-    public Response cadastrar(@Valid CadastrarClienteRequest request) {
+    public Response cadastrar(@NotNull(message = "Corpo da requisição é obrigatório") @Valid CadastrarClienteRequest request) {
         var cliente = service.cadastrar(request);
         return Response.created(URI.create("/clientes/me")).entity(ClienteResponse.de(cliente)).build();
     }
@@ -46,7 +47,7 @@ public class ClienteResource {
     @PUT
     @Path("/me")
     @RolesAllowed("CLIENTE")
-    public ClienteResponse atualizar(@Valid AtualizarClienteRequest request) {
+    public ClienteResponse atualizar(@NotNull(message = "Corpo da requisição é obrigatório") @Valid AtualizarClienteRequest request) {
         return ClienteResponse.de(service.atualizar(UUID.fromString(jwt.getSubject()), request));
     }
 }

@@ -3,6 +3,7 @@ package br.com.juliherms.auth.api;
 import br.com.juliherms.auth.application.AuthService;
 import jakarta.annotation.security.PermitAll;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
@@ -23,7 +24,7 @@ public class AuthResource {
 
     @POST
     @Path("/login")
-    public LoginResponse login(@Valid LoginRequest request) {
+    public LoginResponse login(@NotNull(message = "Corpo da requisição é obrigatório") @Valid LoginRequest request) {
         return service.login(request.email(), request.senha());
     }
 }
