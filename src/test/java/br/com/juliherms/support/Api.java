@@ -122,4 +122,10 @@ public final class Api {
     public static UUID uuid() {
         return UUID.randomUUID();
     }
+
+    /** Claim {@code sub} (codigo do usuário) de um JWT, sem validar a assinatura. */
+    public static String subDe(String jwt) {
+        String payload = new String(java.util.Base64.getUrlDecoder().decode(jwt.split("\\.")[1]), java.nio.charset.StandardCharsets.UTF_8);
+        return io.restassured.path.json.JsonPath.from(payload).getString("sub");
+    }
 }
