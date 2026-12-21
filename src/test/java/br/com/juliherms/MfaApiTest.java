@@ -14,14 +14,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import br.com.juliherms.auth.infra.UsuarioRepository;
 import br.com.juliherms.support.Api;
 import br.com.juliherms.support.Dados;
+import br.com.juliherms.support.RelogioControlavel;
 import io.quarkus.narayana.jta.QuarkusTransaction;
 import io.restassured.path.json.JsonPath;
 import jakarta.inject.Inject;
 import jakarta.persistence.EntityManager;
+import java.time.Duration;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
 /** Fatia 7 (T1): login do cliente em dois passos e verificação do e-mail. */
@@ -35,6 +38,13 @@ class MfaApiTest {
     EntityManager em;
     @Inject
     UsuarioRepository usuarios;
+    @Inject
+    RelogioControlavel relogio;
+
+    @AfterEach
+    void restaurarRelogio() {
+        relogio.restaurar();
+    }
 
     private String clienteCadastrado() {
         String email = Dados.email();
@@ -219,5 +229,129 @@ class MfaApiTest {
                 .body("errors.campo", hasItem("desafio"));
         Api.enviar("POST", null, "/auth/mfa/verificar", null).statusCode(400)
                 .body("errors.campo", hasItem("corpo"));
+    }
+
+    private String abrirDesafio(String email) {
+        return Api.post("/auth/login", Dados.login(email, Dados.SENHA)).statusCode(200).extract().path("desafio");
+    }
+
+    private String codigoErradoDiferenteDe(String certo) {
+        return certo.equals("000000") ? "111111" : "000000";
+    }
+
+    private int tentativasDe(String desafio) {
+        return QuarkusTransaction.requiringNew().call(() ->
+                em.createQuery("select d.tentativas from DesafioMfa d where d.codigo = :c", Integer.class)
+                        .setParameter("c", UUID.fromString(desafio)).getSingleResult());
+    }
+
+    @Test
+    void deveInvalidarODesafioAposCincoCodigosErradosMesmoComOCodigoCerto() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String certo = Api.codigoEnviadoPara(email);
+
+        for (int i = 0; i < 5; i++) {
+            Api.verificarMfa(desafio, codigoErradoDiferenteDe(certo)).statusCode(401);
+        }
+        Api.verificarMfa(desafio, certo).statusCode(401).body("detail", equalTo(CODIGO_INVALIDO));
+
+        assertEquals(5, tentativasDe(desafio));
+        assertFalse(emailVerificado(email));
+    }
+
+    @Test
+    void deveAceitarOCodigoCertoAposQuatroErros() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String certo = Api.codigoEnviadoPara(email);
+
+        for (int i = 0; i < 4; i++) {
+            Api.verificarMfa(desafio, codigoErradoDiferenteDe(certo)).statusCode(401);
+        }
+        Api.verificarMfa(desafio, certo).statusCode(200);
+    }
+
+    @Test
+    void deveRecusarOCodigoCertoDepoisDeDezMinutos() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String codigo = Api.codigoEnviadoPara(email);
+
+        relogio.avancar(Duration.ofMinutes(10).plusSeconds(1));
+
+        Api.verificarMfa(desafio, codigo).statusCode(401).body("detail", equalTo(CODIGO_INVALIDO));
+        assertFalse(emailVerificado(email));
+    }
+
+    @Test
+    void deveAceitarOCodigoAindaDentroDaValidade() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String codigo = Api.codigoEnviadoPara(email);
+
+        relogio.avancar(Duration.ofMinutes(9).plusSeconds(59));
+
+        Api.verificarMfa(desafio, codigo).statusCode(200);
+    }
+
+    @Test
+    void deveContarATentativaNoDesafioDoOutroClienteQuandoOCodigoEDeOutro() {
+        String emailA = clienteCadastrado();
+        String emailB = clienteCadastrado();
+        String desafioA = abrirDesafio(emailA);
+        String codigoA = Api.codigoEnviadoPara(emailA);
+        String desafioB = abrirDesafio(emailB);
+        String codigoB = Api.codigoEnviadoPara(emailB);
+        // Evita o falso positivo raro de dois códigos iguais.
+        if (codigoA.equals(codigoB)) {
+            return;
+        }
+
+        Api.verificarMfa(desafioB, codigoA).statusCode(401).body("detail", equalTo(CODIGO_INVALIDO));
+
+        assertEquals(1, tentativasDe(desafioB));
+        assertEquals(0, tentativasDe(desafioA));
+        // O desafio de A segue válido e o de B também, com o código dele.
+        Api.verificarMfa(desafioA, codigoA).statusCode(200);
+        Api.verificarMfa(desafioB, codigoB).statusCode(200);
+    }
+
+    @Test
+    void deveRecusarQuandoOClienteForInativadoEntreOsDoisPassos() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String codigo = Api.codigoEnviadoPara(email);
+        QuarkusTransaction.requiringNew().run(() ->
+                em.createQuery("update Usuario u set u.ativo = false where u.email = :e")
+                        .setParameter("e", email).executeUpdate());
+
+        Api.verificarMfa(desafio, codigo).statusCode(401).body("token", nullValue())
+                .body("detail", equalTo(CODIGO_INVALIDO));
+        assertFalse(emailVerificado(email));
+    }
+
+    @Test
+    void deveDevolverAMesmaRespostaParaQualquerMotivoDeCodigoInvalido() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String codigo = Api.codigoEnviadoPara(email);
+        String errado = codigoErradoDiferenteDe(codigo);
+
+        String inexistente = Api.verificarMfa(UUID.randomUUID().toString(), codigo).statusCode(401).extract().asString();
+        String codigoErrado = Api.verificarMfa(desafio, errado).statusCode(401).extract().asString();
+        for (int i = 0; i < 4; i++) {
+            Api.verificarMfa(desafio, errado).statusCode(401);
+        }
+        String esgotado = Api.verificarMfa(desafio, codigo).statusCode(401).extract().asString();
+
+        String desafioExpirado = abrirDesafio(email);
+        String codigoExpirado = Api.codigoEnviadoPara(email);
+        relogio.avancar(Duration.ofMinutes(11));
+        String expirado = Api.verificarMfa(desafioExpirado, codigoExpirado).statusCode(401).extract().asString();
+
+        assertEquals(inexistente, codigoErrado);
+        assertEquals(inexistente, esgotado);
+        assertEquals(inexistente, expirado);
     }
 }

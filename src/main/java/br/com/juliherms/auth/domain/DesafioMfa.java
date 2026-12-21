@@ -50,6 +50,16 @@ public class DesafioMfa {
         this.tentativas = 0;
     }
 
+    /** O código vale até o instante de expiração, exclusive: nele e depois dele o desafio está expirado. */
+    public boolean expirado(OffsetDateTime agora) {
+        return !agora.isBefore(expiraEm);
+    }
+
+    /** Com {@code maximoTentativas} erros o desafio está invalidado, mesmo para o código certo. */
+    public boolean esgotado(int maximoTentativas) {
+        return tentativas >= maximoTentativas;
+    }
+
     public void registrarTentativaErrada() {
         this.tentativas++;
     }
