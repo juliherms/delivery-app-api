@@ -11,9 +11,11 @@ import br.com.juliherms.pagamento.domain.PagamentoAprovado;
 import br.com.juliherms.pagamento.domain.PagamentoExpirado;
 import br.com.juliherms.pagamento.domain.PagamentoRecusado;
 import br.com.juliherms.pedido.api.CriarPedidoRequest;
+import br.com.juliherms.pedido.api.EstadoAtualResponse;
 import br.com.juliherms.pedido.api.PedidoResponse;
 import br.com.juliherms.pedido.api.PedidoResumoResponse;
 import br.com.juliherms.pedido.api.StatusPedidoResponse;
+import br.com.juliherms.pedido.api.TransicaoResponse;
 import br.com.juliherms.pedido.domain.Ator;
 import br.com.juliherms.pedido.domain.ItemPedido;
 import br.com.juliherms.pedido.domain.Pedido;
@@ -54,10 +56,11 @@ public class PedidoService {
     private final PagamentoService pagamentos;
     private final UsuarioService usuarios;
     private final Event<PedidoEntregue> entregue;
+    private final Event<PedidoStatusAlterado> alterado;
 
     public PedidoService(PedidoRepository repository, ClienteService clientes, RestauranteService restaurantes,
             CardapioService cardapio, PagamentoService pagamentos, UsuarioService usuarios,
-            Event<PedidoEntregue> entregue) {
+            Event<PedidoEntregue> entregue, Event<PedidoStatusAlterado> alterado) {
         this.repository = repository;
         this.clientes = clientes;
         this.restaurantes = restaurantes;
@@ -65,6 +68,7 @@ public class PedidoService {
         this.pagamentos = pagamentos;
         this.usuarios = usuarios;
         this.entregue = entregue;
+        this.alterado = alterado;
     }
 
     // ---------- cliente
@@ -209,6 +213,8 @@ public class PedidoService {
             throw new IllegalStateException("Pagamento sem pedido: " + pedidoId);
         }
         pedido.avancarPara(novo, Ator.SISTEMA, null, motivo);
+        descarregar();
+        anunciar(pedido);
         LOG.infof("Pedido %s agora está %s (sistema)", pedido.getCodigo(), novo);
     }
 
@@ -255,6 +261,13 @@ public class PedidoService {
         if (novo == StatusPedido.ENTREGUE) {
             entregue.fire(new PedidoEntregue(pedido.getId()));
         }
+        descarregar();
+        anunciar(pedido);
+        LOG.infof("Pedido %s agora está %s", pedido.getCodigo(), novo);
+    }
+
+    /** Envia as alterações já: um conflito de versão vira 409 aqui, e a versão do pedido já está atualizada para o evento. */
+    private void descarregar() {
         try {
             repository.flush();
         } catch (PersistenceException e) {
@@ -263,7 +276,26 @@ public class PedidoService {
             }
             throw e;
         }
-        LOG.infof("Pedido %s agora está %s", pedido.getCodigo(), novo);
+    }
+
+    /** Avisa o acompanhamento da transição recém-feita. Os observadores só rodam depois do commit (sem rollback, sem evento). */
+    private void anunciar(Pedido pedido) {
+        var h = pedido.getHistorico().get(pedido.getHistorico().size() - 1);
+        alterado.fire(new PedidoStatusAlterado(pedido.getCodigo(), pedido.getVersion(), h.getStatusNovo(),
+                new TransicaoResponse(pedido.getCodigo(), h.getStatusAnterior(), h.getStatusNovo(), h.getAlteradoPor(),
+                        h.getMotivo(), h.getAlteradoEm(), PedidoResponse.EntregadorRef.de(pedido))));
+    }
+
+    /** Estado atual para abrir o acompanhamento; só o cliente dono (de outro, o pedido "não existe"). */
+    @Transactional
+    public EstadoInicial estadoParaAcompanhamento(UUID usuario, UUID codigo) {
+        var pedido = pedidoDoCliente(usuario, codigo);
+        var ultimo = pedido.getHistorico().get(pedido.getHistorico().size() - 1);
+        return new EstadoInicial(new EstadoAtualResponse(pedido.getCodigo(), pedido.getStatus(),
+                PedidoResponse.EntregadorRef.de(pedido), ultimo.getAlteradoEm()), pedido.getVersion());
+    }
+
+    public record EstadoInicial(EstadoAtualResponse estado, long versao) {
     }
 
     // ---------- entrega (entidades devolvidas dentro da transação do EntregaService)

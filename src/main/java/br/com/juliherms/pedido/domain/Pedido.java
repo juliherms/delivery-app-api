@@ -167,4 +167,5 @@ public class Pedido {
     public OffsetDateTime getReservadoEm() { return reservadoEm; }
     public List<ItemPedido> getItens() { return itens; }
     public List<HistoricoStatusPedido> getHistorico() { return historico; }
+    public Long getVersion() { return version; }
 }
