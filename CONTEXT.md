@@ -86,3 +86,12 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 
 
 **Acompanhamento (do pedido)** — fluxo contínuo de eventos que o cliente dono assina para receber, em tempo real, cada mudança de status do pedido até ele ser entregue ou cancelado. _Avoid_: notificação (push), rastreamento (GPS).
+
+
+**Verificação do e-mail** — confirmação, por um código enviado ao e-mail do cliente, de que ele é dono do endereço cadastrado; todo cliente novo nasce com o e-mail não verificado e só usa o aplicativo depois de verificá-lo. _Avoid_: ativação, confirmação de cadastro.
+
+**MFA (verificação em duas etapas)** — segunda etapa do login do cliente: depois da senha correta, ele informa um código enviado ao seu e-mail para receber o acesso. _Avoid_: 2FA, OTP.
+
+**Código de acesso** — número de 6 dígitos, de uso único e curta validade, enviado ao e-mail do cliente na verificação do e-mail e na MFA.
+
+**Desafio** — tentativa de login do cliente que passou na senha e aguarda o código de acesso; expira, tem limite de tentativas erradas e é descartado ao ser concluído.

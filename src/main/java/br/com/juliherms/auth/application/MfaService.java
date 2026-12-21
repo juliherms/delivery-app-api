@@ -1,0 +1,76 @@
+package br.com.juliherms.auth.application;
+
+import br.com.juliherms.auth.api.DesafioResponse;
+import br.com.juliherms.auth.api.LoginResponse;
+import br.com.juliherms.auth.domain.DesafioMfa;
+import br.com.juliherms.auth.domain.Usuario;
+import br.com.juliherms.auth.infra.DesafioMfaRepository;
+import br.com.juliherms.shared.NegocioException;
+import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.transaction.Transactional;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.OffsetDateTime;
+import java.util.UUID;
+import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.jboss.logging.Logger;
+
+/** Segunda etapa do login do cliente: desafio, código de acesso enviado por e-mail e verificação. */
+@ApplicationScoped
+public class MfaService {
+
+    private static final Logger LOG = Logger.getLogger(MfaService.class);
+    private static final String MENSAGEM_CODIGO = "Código inválido ou expirado.";
+
+    private final DesafioMfaRepository repository;
+    private final CodigoAcesso codigos;
+    private final EnviadorCodigoAcesso enviador;
+    private final TokenService tokens;
+    private final Clock relogio;
+    private final Duration validade;
+
+    public MfaService(DesafioMfaRepository repository, CodigoAcesso codigos, EnviadorCodigoAcesso enviador,
+            TokenService tokens, Clock relogio, @ConfigProperty(name = "delivery.mfa.validade") Duration validade) {
+        this.repository = repository;
+        this.codigos = codigos;
+        this.enviador = enviador;
+        this.tokens = tokens;
+        this.relogio = relogio;
+        this.validade = validade;
+    }
+
+    /**
+     * Abre um desafio para o usuário (descartando o anterior) e envia o código ao e-mail dele.
+     * O envio acontece dentro da transação: se falhar, o desafio não é gravado.
+     */
+    @Transactional
+    public DesafioResponse iniciar(Usuario usuario) {
+        repository.removerDoUsuario(usuario);
+        String codigo = codigos.gerar();
+        var desafio = new DesafioMfa(usuario, codigos.hash(codigo), OffsetDateTime.now(relogio), validade);
+        repository.persist(desafio);
+        enviador.enviar(usuario.getEmail(), codigo, validade);
+        LOG.infof("Desafio MFA criado usuario=%s desafio=%s", usuario.getCodigo(), desafio.getCodigo());
+        return new DesafioResponse(desafio.getCodigo(), desafio.getExpiraEm());
+    }
+
+    /** O erro de código também confirma a transação, para que a tentativa errada fique registrada. */
+    @Transactional(value = Transactional.TxType.REQUIRED, dontRollbackOn = NegocioException.class)
+    public LoginResponse verificar(UUID codigoDesafio, String codigo) {
+        var desafio = repository.buscarPorCodigo(codigoDesafio).orElseThrow(MfaService::codigoInvalido);
+        if (!codigos.confere(codigo, desafio.getCodigoHash())) {
+            desafio.registrarTentativaErrada();
+            LOG.infof("Código MFA incorreto desafio=%s tentativas=%d", desafio.getCodigo(), desafio.getTentativas());
+            throw codigoInvalido();
+        }
+        var usuario = desafio.getUsuario();
+        usuario.verificarEmail();
+        repository.delete(desafio);
+        LOG.infof("Desafio MFA concluído usuario=%s desafio=%s", usuario.getCodigo(), desafio.getCodigo());
+        return new LoginResponse(tokens.emitir(usuario), tokens.expiracaoSegundos());
+    }
+
+    private static NegocioException codigoInvalido() {
+        return NegocioException.naoAutenticado(MENSAGEM_CODIGO);
+    }
+}

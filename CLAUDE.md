@@ -38,6 +38,7 @@ API REST de delivery que:
   - `quarkus-smallrye-openapi` — documentação OpenAPI/Swagger UI
   - `quarkus-smallrye-health` — health checks
   - `quarkus-scheduler` — confirmação assíncrona dos pagamentos simulados
+  - `quarkus-mailer` — envio do código de acesso (MFA e verificação do e-mail) ao cliente; adicionada na fatia 7 porque não há outro canal para entregar o código. Fica atrás de uma interface (como `ProcessadorPagamento`); em `dev`/`test` o Quarkus guarda os e-mails em memória, sem SMTP
 - **PostgreSQL 16** (os testes e o modo dev fixam `postgres:16` no Dev Services)
 - **Maven** (wrapper `./mvnw`)
 - Testes: **JUnit 5**, **RestAssured**, **Quarkus Dev Services** (sobe o PostgreSQL via Testcontainers automaticamente)
@@ -123,6 +124,16 @@ Dentro de cada módulo:
 - Email e CPF são únicos; o CPF deve ser validado (dígitos verificadores).
 - Senha: mínimo de 8 caracteres e armazenada **somente** como hash bcrypt.
 
+**MFA do cliente (verificação do e-mail e código de acesso)** — fatia 7
+- Só o perfil `CLIENTE` passa pela MFA; restaurante, entregador e `ADMIN` continuam com login só por senha (o `ADMIN` inicial não fica trancado fora).
+- `Usuario` ganha `emailVerificado`. Cliente novo nasce **não verificado** e o cadastro **não** envia código nem devolve token. A migration marca os clientes existentes como verificados.
+- Login do cliente em dois passos: senha correta → `200 { desafio, expiraEm }` e envio do **código de acesso** ao e-mail; depois `POST /auth/mfa/verificar { desafio, codigo }` devolve `{ token, expiresIn }`. A resposta do primeiro passo é a mesma para e-mail verificado ou não, e o primeiro código aceito também marca o e-mail como verificado.
+- Senha errada, usuário inexistente ou inativo continuam em `401` com a mesma mensagem de hoje. Código errado, expirado ou desafio inexistente/esgotado: `401` genérico, sem dizer qual.
+- Código: 6 dígitos, uso único, válido por 10 min; 5 erros invalidam o desafio (o cliente refaz o login); reenvio em `POST /auth/mfa/reenviar { desafio }` no mínimo a cada 60 s (antes disso `429`); o novo código invalida o anterior. Valores em `delivery.mfa.*`.
+- O código é guardado **somente** como HMAC-SHA256 com segredo de configuração; nunca em texto puro, nem em log, nem na resposta da API. O `desafio` é um UUID guardado no banco.
+- Se o envio do e-mail falhar, o login (ou o reenvio) devolve `503` (Problem Details), **nenhum desafio é criado** e, no reenvio, o código anterior continua valendo.
+- Fora do escopo: recuperação de senha, troca de e-mail, "lembrar dispositivo", TOTP/SMS e rate limit global de login.
+
 **Pedido**
 - Todos os itens de um pedido pertencem a **um único restaurante**.
 - O restaurante precisa estar `ATIVO` e `aberto` no momento do pedido.
@@ -195,7 +206,9 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 
 **Públicos**
 - `POST /restaurantes` → cadastro de restaurante com dono (nasce `PENDENTE_APROVACAO`; o primeiro `ADMIN` vem de seed/variável de ambiente)
-- `POST /auth/login` → JWT
+- `POST /auth/login` → JWT direto para `RESTAURANTE`/`ENTREGADOR`/`ADMIN`; para `CLIENTE`, `200 { desafio, expiraEm }` e código enviado por e-mail (MFA)
+- `POST /auth/mfa/verificar` → `{ desafio, codigo }` devolve o JWT (cliente)
+- `POST /auth/mfa/reenviar` → `{ desafio }` gera e envia novo código (cliente)
 - `POST /clientes` → cadastro de cliente
 - `GET /restaurantes?cidade=&nome=&page=&size=`
 - `GET /restaurantes/{id}/cardapio` → categorias com produtos e preços
@@ -254,7 +267,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - Os testes usam um par de chaves próprio em `src/test/resources/jwt-test-*.pem` (versionado, só para teste); o par de dev em `src/main/resources/` fica fora do git.
 - Erros de persistência só viram `409` quando forem violação de UNIQUE (SQLState `23505`); qualquer outra falha segue como erro real.
 - Chaves nunca são versionadas; em dev, gere-as em `src/main/resources/` e coloque-as no `.gitignore`.
-- Nunca logue senha, token, dados de cartão ou CPF completo (mascarar: `***.456.789-**`).
+- Nunca logue senha, token, código de acesso, dados de cartão ou CPF completo (mascarar: `***.456.789-**`).
 - Valide toda entrada com Bean Validation nos DTOs (`@NotBlank`, `@Positive`, `@Email`, `@Size` etc.).
 
 ---
@@ -265,6 +278,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - **Domínio** (máquina de estados, cálculo de total, regras de pagamento): testes unitários puros, sem Quarkus.
 - **API**: `@QuarkusTest` + RestAssured, contra o PostgreSQL do Dev Services (não use H2).
 - Cenários obrigatórios do pedido: fluxo feliz até `PRONTO_PARA_RETIRADA` (fatia 3) e até `ENTREGUE` (fatia 5), cartão recusado (`0000`), PIX expirado, transição inválida (`409`), cliente acessando pedido de outro (`403`/`404`), restaurante fechado (`422`).
+- Cenários obrigatórios da MFA (fatia 7): login do cliente em dois passos até o JWT, código errado, código expirado, 5 erros que invalidam o desafio, reenvio antes de 60 s (`429`), falha no envio do e-mail (`503` sem desafio criado) e login de não-cliente sem MFA. Os testes leem o código no `MockMailbox` do `quarkus-mailer`.
 - Nomeie os testes descrevendo o comportamento: `deveCancelarPedidoQuandoPixExpirar()`.
 
 ---
