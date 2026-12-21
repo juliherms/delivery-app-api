@@ -100,7 +100,7 @@ Dentro de cada módulo:
 - **Categoria**: restaurante, nome, ordemExibicao
 - **Produto**: categoria, nome, descricao, preco, disponivel
 - **Entregador**: usuario, cpf, veiculo, status (`PENDENTE_APROVACAO` | `ATIVO` | `BLOQUEADO`), disponivel
-- **Pedido**: cliente, restaurante, entregador (opcional), enderecoEntrega (cópia), itens, subtotal, taxaEntrega, total, formaPagamento, status, criadoEm
+- **Pedido**: cliente, restaurante, entregador (opcional), reservadoEm (instante do aceite da entrega), enderecoEntrega (cópia), itens, subtotal, taxaEntrega, total, formaPagamento, status, criadoEm
 - **ItemPedido**: produto, nomeProduto (cópia), precoUnitario (cópia), quantidade, observacao, subtotal
 - **Pagamento**: codigo (UUID), pedido, forma (`DINHEIRO` | `PIX` | `CARTAO_CREDITO`), status, valor, trocoPara (só dinheiro), codigoPix (simulado), expiraEm (PIX), ultimos4DigitosCartao, bandeira, transacaoId
 - **HistoricoStatusPedido**: pedido, statusAnterior, statusNovo, alteradoPor, alteradoEm
@@ -156,12 +156,13 @@ AGUARDANDO_PAGAMENTO ──► CONFIRMADO ──► EM_PREPARO ──► PRONTO_
 | `EM_PREPARO → PRONTO_PARA_RETIRADA` | Restaurante |
 | `PRONTO_PARA_RETIRADA → ENTREGADOR_ATRIBUIDO` | Entregador (ao aceitar a entrega; reserva o pedido, com lock otimista contra aceite duplo) |
 | `ENTREGADOR_ATRIBUIDO → SAIU_PARA_ENTREGA` | Entregador (ao retirar no restaurante) |
-| `SAIU_PARA_ENTREGA → ENTREGUE` | Entregador |
+| `SAIU_PARA_ENTREGA → ENTREGUE` | Entregador (o pagamento em dinheiro `PENDENTE` vira `PAGO`) |
+| `ENTREGADOR_ATRIBUIDO → PRONTO_PARA_RETIRADA` | Entregador (desistir, motivo opcional) ou Sistema (reserva sem retirada há 15 min, motivo "reserva expirada"); limpa o entregador do pedido |
 | `* → CANCELADO` (exige `motivo`, gravado no histórico) | Cliente (até `CONFIRMADO`), Restaurante (até `EM_PREPARO`), Sistema (pagamento recusado/expirado), Admin |
 
 - A máquina de estados fica **no domínio** (ex.: método `pedido.avancarPara(novoStatus, ator)`), que lança exceção em transição inválida.
 - **Toda** transição grava um registro em `HistoricoStatusPedido`.
-- Pedido em **dinheiro** nasce direto como `CONFIRMADO` (pagamento `PENDENTE` até a entrega; vira `PAGO` quando o pedido chega a `ENTREGUE`, na fatia 5). Se o pedido for cancelado antes, o pagamento em dinheiro vira `CANCELADO`. `trocoPara` menor que o total retorna `422`.
+- Pedido em **dinheiro** nasce direto como `CONFIRMADO` (pagamento `PENDENTE` até a entrega; vira `PAGO` quando o pedido chega a `ENTREGUE`; PIX e cartão continuam `APROVADO`). Se o pedido for cancelado antes, o pagamento em dinheiro vira `CANCELADO`. `trocoPara` menor que o total retorna `422`.
 
 ---
 
@@ -217,10 +218,13 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 **Entregador** (`ENTREGADOR`)
 - `POST /entregadores` (cadastro), `PATCH /entregadores/me/disponibilidade`
 - `GET /entregas/disponiveis`
-- `POST /entregas/{pedidoId}/aceitar|retirar|entregue`
+- `GET /entregas/minhas?status=` (acrescentado: as entregas do próprio entregador, inclusive as canceladas depois do aceite)
+- `POST /entregas/{codigo}/aceitar|retirar|entregue|desistir` (`{codigo}` é o `codigo` UUID do pedido)
+- Regras: só entregador `ATIVO` e disponível lista e aceita (`422`); pode ter **várias entregas ativas ao mesmo tempo**; só o entregador atribuído retira, entrega e desiste (outro recebe `404`; fora do estado certo, `409`). A lista de disponíveis mostra só restaurante (nome e endereço), bairro e cidade da entrega, taxa e forma de pagamento; endereço completo, nome e telefone do cliente e o troco aparecem **depois do aceite**. O cliente (e o restaurante) veem nome e veículo do entregador a partir de `ENTREGADOR_ATRIBUIDO`, sem CPF, email nem telefone.
+- Bloquear um entregador desliga a disponibilidade e impede aceites novos, sem cancelar as entregas em andamento (ele ainda pode retirar e entregar as que reservou). Tempo da reserva em `delivery.reserva.*`; o job fica desligado no perfil `test`.
 
 **Admin** (`ADMIN`)
-- `PATCH /admin/restaurantes/{codigo}/status`, `PATCH /admin/entregadores/{codigo}/status` (o de restaurante na fatia 2; o de entregador na fatia 5)
+- `PATCH /admin/restaurantes/{codigo}/status`, `PATCH /admin/entregadores/{codigo}/status` (o de restaurante na fatia 2; o de entregador na fatia 5; mesmas regras de transição)
 - `GET /admin/pedidos?status=`, `POST /admin/pedidos/{codigo}/cancelar` (exige `motivo`)
 
 ### Convenções de API
