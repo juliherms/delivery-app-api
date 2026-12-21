@@ -18,7 +18,7 @@ public class PixScheduler {
         this.pagamentos = pagamentos;
     }
 
-    @Scheduled(every = "${delivery.pix.intervalo:5s}", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
+    @Scheduled(every = "${delivery.pix-job.intervalo:5s}", concurrentExecution = Scheduled.ConcurrentExecution.SKIP)
     void processar() {
         var agora = OffsetDateTime.now();
         for (var codigo : pagamentos.codigosPixPendentes()) {

@@ -7,6 +7,7 @@ import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasKey;
 import static org.hamcrest.Matchers.hasSize;
 import static org.hamcrest.Matchers.not;
+import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -250,6 +251,33 @@ class PagamentoCartaoApiTest {
         // a resposta do detalhe também não traz o cartão
         Api.get(cli.token(), "/pedidos/" + pedido).body("pagamento", not(hasKey("numero")))
                 .body("pagamento", not(hasKey("cvv")));
+    }
+
+    @Test
+    void naoDeveMostrarAoRestauranteNemAoAdminOsDadosDoMeioDePagamento() {
+        var loja = Cenarios.loja();
+        var cli = Cenarios.cliente();
+        String cartao = Cenarios.criar(cli, Cenarios.pedidoCartao(loja, Cenarios.CARTAO_APROVADO));
+        String pix = Cenarios.criar(cli, Cenarios.pedidoPix(loja));
+        String codigoPix = Api.get(cli.token(), "/pedidos/" + pix).extract().path("pagamento.codigo");
+        // a resposta da simulação feita pelo Admin usa a visão do Admin
+        Api.enviar("POST", Api.tokenAdmin(), "/pagamentos/" + codigoPix + "/simular-confirmacao", null).statusCode(200)
+                .body("pagamento.status", equalTo("APROVADO")).body("pagamento", semDadosDoMeioDePagamento());
+
+        for (String pedido : List.of(cartao, pix)) {
+            Api.get(loja.dono().token(), "/restaurantes/me/pedidos/" + pedido).statusCode(200)
+                    .body("pagamento.status", equalTo("APROVADO")).body("pagamento.valor", equalTo(116.4f))
+                    .body("pagamento", semDadosDoMeioDePagamento());
+        }
+        // o cliente continua vendo tudo
+        Api.get(cli.token(), "/pedidos/" + cartao).body("pagamento.ultimos4Digitos", equalTo("1111"))
+                .body("pagamento.bandeira", equalTo("VISA")).body("pagamento.codigo", notNullValue());
+        Api.get(cli.token(), "/pedidos/" + pix).body("pagamento.codigoPix", notNullValue());
+    }
+
+    private static org.hamcrest.Matcher<Map<String, ?>> semDadosDoMeioDePagamento() {
+        return org.hamcrest.Matchers.allOf(not(hasKey("codigo")), not(hasKey("codigoPix")), not(hasKey("ultimos4Digitos")),
+                not(hasKey("bandeira")), not(hasKey("expiraEm")));
     }
 
     @Test

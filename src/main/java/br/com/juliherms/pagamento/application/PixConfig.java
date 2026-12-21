@@ -19,7 +19,4 @@ public interface PixConfig {
     @WithDefault("true")
     boolean aprovacaoAutomatica();
 
-    /** Intervalo do job (lido pela anotação do scheduler). */
-    @WithDefault("5s")
-    Duration intervalo();
 }

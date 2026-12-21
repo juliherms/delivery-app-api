@@ -46,10 +46,21 @@ public record PedidoResponse(UUID codigo, RestauranteRef restaurante, ClienteRef
                 cliente, p.getStatus(), p.getFormaPagamento(),
                 p.getItens().stream().map(PedidoResponse::item).toList(),
                 EnderecoResponse.de(p.getEnderecoEntrega()), p.getSubtotal(), p.getTaxaEntrega(), p.getTotal(),
-                pagamento == null ? null : new PagamentoResponse(pagamento.getCodigo(), pagamento.getForma(),
-                        pagamento.getStatus(), pagamento.getValor(), pagamento.getTrocoPara(), pagamento.getCodigoPix(),
-                        pagamento.getExpiraEm(), pagamento.getUltimos4Digitos(), pagamento.getBandeira()),
+                pagamento == null ? null : pagamento(pagamento, incluirCliente),
                 p.getCriadoEm());
+    }
+
+    /**
+     * Visão do cliente: tudo. Visão do restaurante e do Admin: só forma, status, valor e troco; o código PIX, o código do
+     * pagamento e os dados do cartão (4 últimos dígitos e bandeira) são do cliente e não ajudam a preparar o pedido.
+     */
+    private static PagamentoResponse pagamento(Pagamento pg, boolean visaoDoRestaurante) {
+        if (visaoDoRestaurante) {
+            return new PagamentoResponse(null, pg.getForma(), pg.getStatus(), pg.getValor(), pg.getTrocoPara(), null, null,
+                    null, null);
+        }
+        return new PagamentoResponse(pg.getCodigo(), pg.getForma(), pg.getStatus(), pg.getValor(), pg.getTrocoPara(),
+                pg.getCodigoPix(), pg.getExpiraEm(), pg.getUltimos4Digitos(), pg.getBandeira());
     }
 
     private static ItemResponse item(ItemPedido i) {
