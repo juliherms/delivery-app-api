@@ -1,6 +1,8 @@
 package br.com.juliherms.auth.application;
 
 import br.com.juliherms.auth.api.LoginResponse;
+import br.com.juliherms.auth.api.RespostaLogin;
+import br.com.juliherms.auth.domain.Perfil;
 import br.com.juliherms.auth.domain.Usuario;
 import br.com.juliherms.auth.infra.UsuarioRepository;
 import br.com.juliherms.shared.NegocioException;
@@ -17,19 +19,25 @@ public class AuthService {
 
     private final UsuarioRepository repository;
     private final TokenService tokens;
+    private final MfaService mfa;
 
-    public AuthService(UsuarioRepository repository, TokenService tokens) {
+    public AuthService(UsuarioRepository repository, TokenService tokens, MfaService mfa) {
         this.repository = repository;
         this.tokens = tokens;
+        this.mfa = mfa;
     }
 
     @Transactional
-    public LoginResponse login(String email, String senha) {
+    public RespostaLogin login(String email, String senha) {
         var usuario = repository.buscarPorEmail(UsuarioService.normalizarEmail(email)).orElse(null);
         String hash = usuario != null ? usuario.getSenhaHash() : HASH_FALSO;
         boolean senhaConfere = BcryptUtil.matches(senha, hash);
         if (usuario == null || !senhaConfere || !usuario.isAtivo()) {
             throw NegocioException.naoAutenticado(MENSAGEM);
+        }
+        // Cliente passa pela MFA: a resposta é o desafio, não o token.
+        if (usuario.getPerfil() == Perfil.CLIENTE) {
+            return mfa.iniciar(usuario);
         }
         return resposta(usuario);
     }

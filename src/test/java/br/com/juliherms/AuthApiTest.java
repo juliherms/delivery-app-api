@@ -40,9 +40,8 @@ class AuthApiTest {
         String email = Dados.email();
         Api.post("/clientes", Dados.cliente(email, Dados.cpf())).statusCode(201);
 
-        var resposta = Api.post("/auth/login", Dados.login(email, Dados.SENHA))
-                .statusCode(200).body("expiresIn", equalTo(3600)).extract();
-        JsonPath c = claims(resposta.path("token"));
+        // Cliente passa pela MFA (ver MfaApiTest); o helper completa o segundo passo.
+        JsonPath c = claims(Api.tokenDe(email, Dados.SENHA));
 
         assertEquals(email, c.getString("email"));
         assertEquals("CLIENTE", c.getString("groups[0]"));

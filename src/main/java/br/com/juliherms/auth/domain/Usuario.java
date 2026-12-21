@@ -24,6 +24,8 @@ public class Usuario {
     @Enumerated(EnumType.STRING)
     private Perfil perfil;
     private boolean ativo;
+    /** Só tem efeito para CLIENTE: os demais perfis não passam pela verificação e nascem verificados. */
+    private boolean emailVerificado;
     private OffsetDateTime criadoEm;
 
     protected Usuario() {
@@ -36,6 +38,7 @@ public class Usuario {
         this.senhaHash = senhaHash;
         this.perfil = perfil;
         this.ativo = true;
+        this.emailVerificado = perfil != Perfil.CLIENTE;
         this.criadoEm = OffsetDateTime.now();
     }
 
@@ -46,7 +49,12 @@ public class Usuario {
     public String getSenhaHash() { return senhaHash; }
     public Perfil getPerfil() { return perfil; }
     public boolean isAtivo() { return ativo; }
+    public boolean isEmailVerificado() { return emailVerificado; }
     public OffsetDateTime getCriadoEm() { return criadoEm; }
+
+    public void verificarEmail() {
+        this.emailVerificado = true;
+    }
 
     public void alterarNome(String nome) {
         this.nome = nome;

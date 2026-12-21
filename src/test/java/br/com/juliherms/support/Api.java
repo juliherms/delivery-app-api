@@ -50,9 +50,41 @@ public final class Api {
         };
     }
 
+    /**
+     * Faz o login e devolve o JWT. Para clientes, completa a MFA: lê o código de acesso enviado
+     * ao e-mail (mailer em mock nos testes) e o devolve em {@code /auth/mfa/verificar}.
+     */
     public static String tokenDe(String email, String senha) {
-        return post("/auth/login", Map.of("email", email, "senha", senha))
-                .statusCode(200).extract().path("token");
+        var resposta = post("/auth/login", Map.of("email", email, "senha", senha)).statusCode(200).extract();
+        String token = resposta.path("token");
+        if (token != null) {
+            return token;
+        }
+        String desafio = resposta.path("desafio");
+        return verificarMfa(desafio, codigoEnviadoPara(email)).statusCode(200).extract().path("token");
+    }
+
+    public static ValidatableResponse verificarMfa(String desafio, String codigo) {
+        return post("/auth/mfa/verificar", Map.of("desafio", desafio, "codigo", codigo));
+    }
+
+    /** Código de 6 dígitos do último e-mail enviado ao endereço (caixa em memória do mailer de teste). */
+    public static String codigoEnviadoPara(String email) {
+        var caixa = io.quarkus.arc.Arc.container().instance(io.quarkus.mailer.MockMailbox.class).get();
+        var enviados = caixa.getMailsSentTo(email.toLowerCase());
+        if (enviados.isEmpty()) {
+            throw new AssertionError("Nenhum e-mail enviado para " + email);
+        }
+        var m = java.util.regex.Pattern.compile("\\b(\\d{6})\\b").matcher(enviados.get(enviados.size() - 1).getText());
+        if (!m.find()) {
+            throw new AssertionError("E-mail sem código de 6 dígitos");
+        }
+        return m.group(1);
+    }
+
+    public static int emailsEnviadosPara(String email) {
+        var caixa = io.quarkus.arc.Arc.container().instance(io.quarkus.mailer.MockMailbox.class).get();
+        return caixa.getMailsSentTo(email.toLowerCase()).size();
     }
 
     public static String tokenAdmin() {
