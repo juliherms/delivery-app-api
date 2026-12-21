@@ -47,6 +47,34 @@ class DesafioMfaDominioTest {
     }
 
     @Test
+    void devePermitirReenvioSoDepoisDoIntervaloMinimo() {
+        var desafio = novo();
+        var intervalo = Duration.ofSeconds(60);
+
+        assertFalse(desafio.podeReenviar(AGORA, intervalo));
+        assertFalse(desafio.podeReenviar(AGORA.plus(intervalo).minusNanos(1), intervalo));
+        assertTrue(desafio.podeReenviar(AGORA.plus(intervalo), intervalo));
+        assertTrue(desafio.podeReenviar(AGORA.plus(intervalo).plusSeconds(1), intervalo));
+    }
+
+    @Test
+    void deveTrocarOCodigoRenovarAValidadeEOIntervaloSemZerarAsTentativas() {
+        var desafio = novo();
+        desafio.registrarTentativaErrada();
+        desafio.registrarTentativaErrada();
+        var depois = AGORA.plusMinutes(11);
+
+        desafio.renovar("outro-hash", depois, VALIDADE);
+
+        assertEquals("outro-hash", desafio.getCodigoHash());
+        assertEquals(depois.plus(VALIDADE), desafio.getExpiraEm());
+        assertEquals(depois, desafio.getUltimoEnvioEm());
+        assertEquals(2, desafio.getTentativas());
+        assertFalse(desafio.expirado(depois));
+        assertFalse(desafio.podeReenviar(depois, Duration.ofSeconds(60)));
+    }
+
+    @Test
     void deveComecarSemTentativasNemExpirado() {
         var desafio = novo();
 

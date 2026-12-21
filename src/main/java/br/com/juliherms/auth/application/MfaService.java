@@ -29,10 +29,12 @@ public class MfaService {
     private final Clock relogio;
     private final Duration validade;
     private final int tentativasMaximas;
+    private final Duration intervaloReenvio;
 
     public MfaService(DesafioMfaRepository repository, CodigoAcesso codigos, EnviadorCodigoAcesso enviador,
             TokenService tokens, Clock relogio, @ConfigProperty(name = "delivery.mfa.validade") Duration validade,
-            @ConfigProperty(name = "delivery.mfa.tentativas-maximas") int tentativasMaximas) {
+            @ConfigProperty(name = "delivery.mfa.tentativas-maximas") int tentativasMaximas,
+            @ConfigProperty(name = "delivery.mfa.intervalo-reenvio") Duration intervaloReenvio) {
         this.repository = repository;
         this.codigos = codigos;
         this.enviador = enviador;
@@ -40,6 +42,7 @@ public class MfaService {
         this.relogio = relogio;
         this.validade = validade;
         this.tentativasMaximas = tentativasMaximas;
+        this.intervaloReenvio = intervaloReenvio;
     }
 
     /**
@@ -54,6 +57,32 @@ public class MfaService {
         repository.persist(desafio);
         enviador.enviar(usuario.getEmail(), codigo, validade);
         LOG.infof("Desafio MFA criado usuario=%s desafio=%s", usuario.getCodigo(), desafio.getCodigo());
+        return new DesafioResponse(desafio.getCodigo(), desafio.getExpiraEm());
+    }
+
+    /**
+     * Gera um novo código para o mesmo desafio e o envia por e-mail; o código anterior deixa de valer.
+     * Vale também para desafio expirado (é o caso de "o código não chegou ou venceu"), mas não para desafio
+     * inexistente, concluído, esgotado ou de cliente inativado: esses devolvem a mesma resposta do verificar.
+     * Se o envio falhar, a transação é desfeita e o código anterior continua valendo.
+     */
+    @Transactional
+    public DesafioResponse reenviar(UUID codigoDesafio) {
+        var desafio = repository.buscarPorCodigo(codigoDesafio).orElseThrow(MfaService::codigoInvalido);
+        var agora = OffsetDateTime.now(relogio);
+        if (!desafio.getUsuario().isAtivo() || desafio.esgotado(tentativasMaximas)) {
+            LOG.infof("Reenvio MFA recusado desafio=%s", desafio.getCodigo());
+            throw codigoInvalido();
+        }
+        if (!desafio.podeReenviar(agora, intervaloReenvio)) {
+            LOG.infof("Reenvio MFA antes do intervalo desafio=%s", desafio.getCodigo());
+            throw NegocioException.muitasRequisicoes(
+                    "Aguarde " + intervaloReenvio.toSeconds() + " segundos para pedir um novo código.");
+        }
+        String codigo = codigos.gerar();
+        desafio.renovar(codigos.hash(codigo), agora, validade);
+        enviador.enviar(desafio.getUsuario().getEmail(), codigo, validade);
+        LOG.infof("Código MFA reenviado desafio=%s", desafio.getCodigo());
         return new DesafioResponse(desafio.getCodigo(), desafio.getExpiraEm());
     }
 

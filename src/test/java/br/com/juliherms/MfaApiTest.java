@@ -354,4 +354,129 @@ class MfaApiTest {
         assertEquals(inexistente, esgotado);
         assertEquals(inexistente, expirado);
     }
+
+    private int emailsPara(String email) {
+        return Api.emailsEnviadosPara(email);
+    }
+
+    private io.restassured.response.ValidatableResponse reenviar(String desafio) {
+        return Api.post("/auth/mfa/reenviar", Map.of("desafio", desafio));
+    }
+
+    @Test
+    void deveRetornar429SemEnviarEmailQuandoReenviarAntesDe60SegundosEManterOCodigoAnterior() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String codigo = Api.codigoEnviadoPara(email);
+
+        reenviar(desafio).statusCode(429).contentType("application/problem+json").body("status", equalTo(429));
+
+        assertEquals(1, emailsPara(email));
+        Api.verificarMfa(desafio, codigo).statusCode(200);
+    }
+
+    @Test
+    void deveReenviarDepoisDe60SegundosInvalidandoOCodigoAntigo() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String antigo = Api.codigoEnviadoPara(email);
+        relogio.avancar(Duration.ofSeconds(61));
+
+        var resposta = reenviar(desafio).statusCode(200).body("desafio", equalTo(desafio)).extract();
+
+        assertEquals(2, emailsPara(email));
+        String novo = Api.codigoEnviadoPara(email);
+        org.junit.jupiter.api.Assumptions.assumeFalse(antigo.equals(novo), "códigos iguais por acaso");
+        assertTrue(resposta.path("expiraEm") != null);
+        Api.verificarMfa(desafio, antigo).statusCode(401).body("detail", equalTo(CODIGO_INVALIDO));
+        Api.verificarMfa(desafio, novo).statusCode(200);
+    }
+
+    @Test
+    void deveRespeitarOLimiteExatoDeSessentaSegundos() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+
+        relogio.avancar(Duration.ofSeconds(59));
+        reenviar(desafio).statusCode(429);
+        relogio.avancar(Duration.ofSeconds(1));
+        reenviar(desafio).statusCode(200);
+
+        assertEquals(2, emailsPara(email));
+    }
+
+    @Test
+    void deveRenovarAValidadeERecuperarUmDesafioExpirado() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String codigoExpirado = Api.codigoEnviadoPara(email);
+        relogio.avancar(Duration.ofMinutes(11));
+        Api.verificarMfa(desafio, codigoExpirado).statusCode(401);
+
+        reenviar(desafio).statusCode(200);
+
+        Api.verificarMfa(desafio, Api.codigoEnviadoPara(email)).statusCode(200);
+    }
+
+    @Test
+    void deveManterAsTentativasErradasAoReenviarSemDarPalpitesIlimitados() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        String primeiro = Api.codigoEnviadoPara(email);
+        for (int i = 0; i < 3; i++) {
+            Api.verificarMfa(desafio, codigoErradoDiferenteDe(primeiro)).statusCode(401);
+        }
+        relogio.avancar(Duration.ofSeconds(61));
+        reenviar(desafio).statusCode(200);
+        String novo = Api.codigoEnviadoPara(email);
+
+        for (int i = 0; i < 2; i++) {
+            Api.verificarMfa(desafio, codigoErradoDiferenteDe(novo)).statusCode(401);
+        }
+
+        assertEquals(5, tentativasDe(desafio));
+        Api.verificarMfa(desafio, novo).statusCode(401).body("detail", equalTo(CODIGO_INVALIDO));
+    }
+
+    @Test
+    void deveRetornar401SemEnviarEmailQuandoReenviarDesafioInexistenteConcluidoOuEsgotado() {
+        assertEquals(CODIGO_INVALIDO, reenviar(UUID.randomUUID().toString()).statusCode(401).extract().path("detail"));
+
+        String concluido = clienteCadastrado();
+        String desafioConcluido = abrirDesafio(concluido);
+        Api.verificarMfa(desafioConcluido, Api.codigoEnviadoPara(concluido)).statusCode(200);
+        relogio.avancar(Duration.ofSeconds(61));
+        reenviar(desafioConcluido).statusCode(401).body("detail", equalTo(CODIGO_INVALIDO));
+        assertEquals(1, emailsPara(concluido));
+
+        String esgotado = clienteCadastrado();
+        String desafioEsgotado = abrirDesafio(esgotado);
+        String codigo = Api.codigoEnviadoPara(esgotado);
+        for (int i = 0; i < 5; i++) {
+            Api.verificarMfa(desafioEsgotado, codigoErradoDiferenteDe(codigo)).statusCode(401);
+        }
+        reenviar(desafioEsgotado).statusCode(401).body("detail", equalTo(CODIGO_INVALIDO));
+        assertEquals(1, emailsPara(esgotado));
+    }
+
+    @Test
+    void deveRetornar401AoReenviarQuandoOClienteForInativado() {
+        String email = clienteCadastrado();
+        String desafio = abrirDesafio(email);
+        QuarkusTransaction.requiringNew().run(() ->
+                em.createQuery("update Usuario u set u.ativo = false where u.email = :e")
+                        .setParameter("e", email).executeUpdate());
+        relogio.avancar(Duration.ofSeconds(61));
+
+        reenviar(desafio).statusCode(401).body("detail", equalTo(CODIGO_INVALIDO));
+        assertEquals(1, emailsPara(email));
+    }
+
+    @Test
+    void deveRejeitarReenvioSemDesafioOuComDesafioInvalido() {
+        Api.post("/auth/mfa/reenviar", Map.of()).statusCode(400).body("errors.campo", hasItem("desafio"));
+        Api.post("/auth/mfa/reenviar", Map.of("desafio", "nao-e-uuid")).statusCode(400)
+                .contentType("application/problem+json");
+        Api.enviar("POST", null, "/auth/mfa/reenviar", null).statusCode(400).body("errors.campo", hasItem("corpo"));
+    }
 }

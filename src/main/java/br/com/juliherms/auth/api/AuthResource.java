@@ -37,4 +37,11 @@ public class AuthResource {
             @NotNull(message = "Corpo da requisição é obrigatório") @Valid VerificarMfaRequest request) {
         return mfa.verificar(request.desafio(), request.codigo());
     }
+
+    @POST
+    @Path("/mfa/reenviar")
+    public DesafioResponse reenviar(
+            @NotNull(message = "Corpo da requisição é obrigatório") @Valid ReenviarMfaRequest request) {
+        return mfa.reenviar(request.desafio());
+    }
 }
