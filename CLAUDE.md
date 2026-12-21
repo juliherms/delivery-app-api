@@ -206,6 +206,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - `GET /pedidos/{id}/status` → status atual + histórico
 - `GET /pedidos/{id}/acompanhamento` → **SSE** (`text/event-stream`) com as mudanças de status em tempo real (**fora das fatias 3 a 5**; por ora o acompanhamento é `GET /pedidos/{id}/status`)
 - `POST /pedidos/{id}/cancelar`
+- `POST /pagamentos/{codigo}/simular-confirmacao` → aprova um PIX pendente na hora (**só nos perfis `dev`/`test`**; dono do pedido ou `ADMIN`)
 
 **Restaurante** (`RESTAURANTE`)
 - CRUD `/restaurantes/me/categorias` e `/restaurantes/me/produtos`

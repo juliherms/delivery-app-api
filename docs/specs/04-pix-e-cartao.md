@@ -34,11 +34,11 @@ Fora desta fatia: as ações do entregador e o `PAGO` do dinheiro (fatia 5).
 - O pedido nasce `AGUARDANDO_PAGAMENTO`, com pagamento `PENDENTE`, `codigoPix` (texto fictício, copia-e-cola), `expiraEm` (criação + 15 min) e `codigo` do pagamento na resposta.
 - Um job do `quarkus-scheduler` aprova o PIX **cerca de 10 s** depois da criação: pagamento `APROVADO`, e o pedido vai a `CONFIRMADO` (ator `SISTEMA`) por **CDI Event** de pagamento aprovado.
 - Passados 15 minutos sem aprovação: pagamento `EXPIRADO` e pedido `CANCELADO` (ator `SISTEMA`, motivo "pagamento expirado").
-- Os tempos (atraso da aprovação automática, validade, intervalo do job) são **propriedades**. No perfil `test` a aprovação automática fica desligada por padrão e a validade é curta, para os testes não dependerem de relógio.
+- Os tempos (atraso da aprovação automática, validade, intervalo do job) são **propriedades**. No perfil `test` o scheduler fica desligado (`quarkus.scheduler.enabled=false`) e os testes chamam `PagamentoService.processarPix(codigo, instante)` com o relógio que quiserem, sem depender de espera.
 
 **Cartão**
 - Aprovação síncrona dentro da criação. Cartão cujo número termina em `0000` é **recusado**; qualquer outro é aprovado.
-- Aprovado: pedido `CONFIRMADO` desde o início, pagamento `APROVADO`, com `transacaoId` fictício.
+- Aprovado: a resposta já traz o pedido `CONFIRMADO` e o pagamento `APROVADO`, com `transacaoId` fictício. O histórico registra `null → AGUARDANDO_PAGAMENTO` (cliente) e `AGUARDANDO_PAGAMENTO → CONFIRMADO` (Sistema), como no PIX, porque o pagamento só existe depois que o pedido é gravado.
 - Recusado: `201`, pedido já `CANCELADO` (ator `SISTEMA`, motivo "pagamento recusado"), pagamento `RECUSADO`. O histórico registra a criação como `null → AGUARDANDO_PAGAMENTO` e, em seguida, `AGUARDANDO_PAGAMENTO → CANCELADO`, para ser coerente com a máquina de estados.
 - **Dados sensíveis:** só `ultimos4Digitos` e `bandeira` (derivada do prefixo: `VISA` começa com 4; `MASTERCARD` com 51 a 55 ou 2221 a 2720; `ELO` por prefixos conhecidos; senão `OUTRA`) são gravados e devolvidos. O número completo e o CVV **nunca** são persistidos, logados nem devolvidos; `toString()` de requests os mascara.
 
@@ -72,7 +72,7 @@ O restaurante **não** age sobre `AGUARDANDO_PAGAMENTO` (`409` nas ações, mas 
 
 **Arquitetura:** `ProcessadorPagamento { boolean suporta(FormaPagamento); ResultadoPagamento processar(Pagamento); }` no módulo `pagamento` (`application`), com `ProcessadorPix` e `ProcessadorCartao`; dinheiro não passa por processador. O módulo `pedido` pede o pagamento ao service de `pagamento` e **reage** à aprovação por CDI Event (`PagamentoAprovado`); o módulo `pagamento` não conhece o `Pedido`. Dependência nova: `quarkus-scheduler` (já prevista na stack).
 
-**Dados:** migration `V4__pagamento_pix_cartao.sql`: em `pagamento`, `codigo` UUID único (preenchido também para linhas existentes), `codigo_pix`, `expira_em`, `ultimos_4_digitos`, `bandeira`, `transacao_id`, todos anuláveis; índice em `(forma, status)` para o job. `NUMERIC(10,2)` para dinheiro.
+**Dados:** migration `V4__pagamento_pix_cartao.sql`: em `pagamento`, `codigo` UUID único (preenchido também para linhas existentes), `codigo_pix`, `expira_em`, `ultimos4_digitos` (a estratégia de nomes do Hibernate não separa o dígito), `bandeira`, `transacao_id`, `criado_em`, todos anuláveis; índice em `(forma, status)` para o job. `NUMERIC(10,2)` para dinheiro.
 
 **Fora do escopo:** gateway real, 3DS, parcelamento, reenvio de PIX depois de expirado, estorno parcial, SSE, notificações.
 

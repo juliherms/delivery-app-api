@@ -314,6 +314,42 @@ class PagamentoPixApiTest {
         Api.get(cli.token(), "/pedidos/" + codigo + "/status").body("historico", hasSize(2));
     }
 
+    /**
+     * Determinístico: a aprovação carrega pedido e pagamento, o cliente cancela e confirma em outra transação, e só então
+     * a aprovação tenta gravar com a versão antiga. O service precisa traduzir o conflito do pagamento para 409.
+     */
+    @Test
+    void deveTraduzirConflitoDeVersaoDoPagamentoPara409AoAprovarComEstadoDesatualizado() {
+        var loja = Cenarios.loja();
+        var cli = Cenarios.cliente();
+        String codigo = Cenarios.criar(cli, Cenarios.pedidoPix(loja));
+        UUID pagamento = UUID.fromString(pagamentoDe(cli, codigo));
+        var conflito = new AtomicReference<NegocioException>();
+
+        assertThrows(QuarkusTransactionException.class, () -> QuarkusTransaction.requiringNew().run(() -> {
+            em.createQuery("select p from Pedido p where p.codigo = :c", Pedido.class)
+                    .setParameter("c", UUID.fromString(codigo)).getSingleResult();
+            var carregado = em.createQuery("select g from Pagamento g where g.codigo = :c", br.com.juliherms.pagamento.domain.Pagamento.class)
+                    .setParameter("c", pagamento).getSingleResult();
+            assertEquals("PENDENTE", carregado.getStatus().name());
+
+            Api.enviar("POST", cli.token(), "/pedidos/" + codigo + "/cancelar", Cenarios.motivo("cancelei antes")).statusCode(200);
+
+            try {
+                pagamentos.aprovarPix(pagamento);
+            } catch (NegocioException e) {
+                conflito.set(e);
+            }
+        }));
+
+        assertNotNull(conflito.get(), "esperava conflito (409)");
+        assertEquals(409, conflito.get().getStatus());
+        assertTrue(conflito.get().getMessage().contains("alterado por outra operação"), conflito.get().getMessage());
+        // o cancelamento venceu e a aprovação não deixou rastro
+        Api.get(cli.token(), "/pedidos/" + codigo).body("status", equalTo("CANCELADO")).body("pagamento.status", equalTo("CANCELADO"));
+        Api.get(cli.token(), "/pedidos/" + codigo + "/status").body("historico", hasSize(2));
+    }
+
     /** Job e cancelamento do cliente disputam o PIX: em qualquer ordem o pedido e o pagamento ficam coerentes. */
     @Test
     void deveManterPedidoEPagamentoCoerentesQuandoJobECancelamentoCorrem() throws Exception {

@@ -8,6 +8,7 @@ import br.com.juliherms.pagamento.domain.PagamentoExpirado;
 import br.com.juliherms.pagamento.domain.PagamentoRecusado;
 import br.com.juliherms.pagamento.domain.ProcessadorPagamento;
 import br.com.juliherms.pagamento.domain.ResultadoPagamento;
+import br.com.juliherms.pagamento.domain.StatusPagamento;
 import br.com.juliherms.pagamento.infra.PagamentoRepository;
 import br.com.juliherms.shared.NegocioException;
 import br.com.juliherms.shared.Violacoes;
@@ -135,7 +136,7 @@ public class PagamentoService {
     public void processarPix(UUID codigo, OffsetDateTime agora) {
         var pagamento = repository.buscarPorCodigo(codigo).orElse(null);
         if (pagamento == null || pagamento.getForma() != FormaPagamento.PIX
-                || pagamento.getStatus() != br.com.juliherms.pagamento.domain.StatusPagamento.PENDENTE) {
+                || pagamento.getStatus() != StatusPagamento.PENDENTE) {
             return;
         }
         if (pagamento.venceu(agora)) {
