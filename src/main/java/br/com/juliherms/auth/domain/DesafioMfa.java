@@ -60,6 +60,21 @@ public class DesafioMfa {
         return tentativas >= maximoTentativas;
     }
 
+    /** Um novo envio só é permitido depois do intervalo mínimo; no instante exato dele já é permitido. */
+    public boolean podeReenviar(OffsetDateTime agora, Duration intervalo) {
+        return !agora.isBefore(ultimoEnvioEm.plus(intervalo));
+    }
+
+    /**
+     * Troca o código (o anterior deixa de valer) e reinicia a validade e o intervalo de envio.
+     * As tentativas erradas acompanham o desafio, não o código: reenviar não as zera.
+     */
+    public void renovar(String novoCodigoHash, OffsetDateTime agora, Duration validade) {
+        this.codigoHash = novoCodigoHash;
+        this.expiraEm = agora.plus(validade);
+        this.ultimoEnvioEm = agora;
+    }
+
     public void registrarTentativaErrada() {
         this.tentativas++;
     }
