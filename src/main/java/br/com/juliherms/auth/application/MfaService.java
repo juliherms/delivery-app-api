@@ -28,15 +28,18 @@ public class MfaService {
     private final TokenService tokens;
     private final Clock relogio;
     private final Duration validade;
+    private final int tentativasMaximas;
 
     public MfaService(DesafioMfaRepository repository, CodigoAcesso codigos, EnviadorCodigoAcesso enviador,
-            TokenService tokens, Clock relogio, @ConfigProperty(name = "delivery.mfa.validade") Duration validade) {
+            TokenService tokens, Clock relogio, @ConfigProperty(name = "delivery.mfa.validade") Duration validade,
+            @ConfigProperty(name = "delivery.mfa.tentativas-maximas") int tentativasMaximas) {
         this.repository = repository;
         this.codigos = codigos;
         this.enviador = enviador;
         this.tokens = tokens;
         this.relogio = relogio;
         this.validade = validade;
+        this.tentativasMaximas = tentativasMaximas;
     }
 
     /**
@@ -58,6 +61,13 @@ public class MfaService {
     @Transactional(value = Transactional.TxType.REQUIRED, dontRollbackOn = NegocioException.class)
     public LoginResponse verificar(UUID codigoDesafio, String codigo) {
         var desafio = repository.buscarPorCodigo(codigoDesafio).orElseThrow(MfaService::codigoInvalido);
+        // Qualquer motivo de recusa devolve a mesma resposta, para não revelar qual falhou.
+        if (!desafio.getUsuario().isAtivo()
+                || desafio.expirado(OffsetDateTime.now(relogio))
+                || desafio.esgotado(tentativasMaximas)) {
+            LOG.infof("Desafio MFA recusado desafio=%s", desafio.getCodigo());
+            throw codigoInvalido();
+        }
         if (!codigos.confere(codigo, desafio.getCodigoHash())) {
             desafio.registrarTentativaErrada();
             LOG.infof("Código MFA incorreto desafio=%s tentativas=%d", desafio.getCodigo(), desafio.getTentativas());
