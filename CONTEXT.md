@@ -54,7 +54,7 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 
 **Retirada** — ato do entregador de buscar o pedido reservado no restaurante e sair para entregar.
 
-**Entrega** — etapa em que o pedido está com o entregador, da reserva até a conclusão.
+**Entrega** — etapa em que o pedido está com o entregador, da reserva até a conclusão. Um entregador pode ter várias ao mesmo tempo.
 
 **Forma de pagamento** — como o cliente paga: dinheiro na entrega, PIX ou cartão de crédito.
 
@@ -75,4 +75,12 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 **Recusa do cartão** — resultado simulado de um cartão terminado em 0000: o pedido é criado já cancelado pelo Sistema e o pagamento fica recusado.
 
 **Aguardando pagamento** — status do pedido PIX entre a criação e a aprovação do pagamento; o restaurante ainda não o vê.
+
+**Disponibilidade (do entregador)** — chave que o entregador liga ou desliga para dizer se aceita novas entregas; só entregador aprovado a liga, e desligá-la não afeta entregas em andamento.
+
+**Desistência (da reserva)** — ato do entregador de devolver um pedido reservado, ainda não retirado, para a lista de disponíveis.
+
+**Expiração da reserva** — devolução automática, pelo Sistema, de um pedido reservado e não retirado em 15 minutos.
+
+**Entregas disponíveis** — pedidos prontos para retirada que um entregador aprovado e disponível pode aceitar.
 

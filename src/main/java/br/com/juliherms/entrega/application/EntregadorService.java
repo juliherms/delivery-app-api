@@ -7,10 +7,12 @@ import br.com.juliherms.entrega.domain.Entregador;
 import br.com.juliherms.entrega.infra.EntregadorRepository;
 import br.com.juliherms.shared.Documentos;
 import br.com.juliherms.shared.NegocioException;
+import br.com.juliherms.shared.StatusAprovacao;
 import br.com.juliherms.shared.Violacoes;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
+import java.util.UUID;
 import org.jboss.logging.Logger;
 
 @ApplicationScoped
@@ -43,6 +45,31 @@ public class EntregadorService {
             throw e;
         }
         LOG.infof("Entregador cadastrado codigo=%s cpf=%s", entregador.getCodigo(), Documentos.mascararCpf(cpf));
+        return entregador;
+    }
+
+    /** O entregador logado. Um usuário ENTREGADOR sempre tem cadastro; sem ele, é como se não existisse. */
+    @Transactional
+    public Entregador buscarPorUsuario(UUID usuario) {
+        return repository.buscarPorUsuario(usuario)
+                .orElseThrow(() -> NegocioException.naoEncontrado("Entregador não encontrado."));
+    }
+
+    /** O Admin aprova ou bloqueia. Bloquear desliga a disponibilidade; entregas em andamento seguem. */
+    @Transactional
+    public Entregador alterarStatus(UUID codigo, StatusAprovacao novo) {
+        var entregador = repository.buscarPorCodigo(codigo)
+                .orElseThrow(() -> NegocioException.naoEncontrado("Entregador não encontrado."));
+        entregador.alterarStatus(novo);
+        LOG.infof("Entregador %s agora está %s", entregador.getCodigo(), novo);
+        return entregador;
+    }
+
+    @Transactional
+    public Entregador alterarDisponibilidade(UUID usuario, boolean disponivel) {
+        var entregador = buscarPorUsuario(usuario);
+        entregador.alterarDisponibilidade(disponivel);
+        LOG.infof("Entregador %s disponível=%s", entregador.getCodigo(), disponivel);
         return entregador;
     }
 }

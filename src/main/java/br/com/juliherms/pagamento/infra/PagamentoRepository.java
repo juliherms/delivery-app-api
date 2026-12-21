@@ -16,6 +16,10 @@ public class PagamentoRepository implements PanacheRepository<Pagamento> {
         return find("pedidoId", pedidoId).firstResultOptional();
     }
 
+    public List<Pagamento> buscarPorPedidos(java.util.Collection<Long> pedidoIds) {
+        return pedidoIds.isEmpty() ? List.of() : list("pedidoId in ?1", pedidoIds);
+    }
+
     public Optional<Pagamento> buscarPorCodigo(UUID codigo) {
         return find("codigo", codigo).firstResultOptional();
     }

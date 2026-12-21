@@ -136,6 +136,13 @@ public class Pagamento {
         }
     }
 
+    /** Pedido entregue: o dinheiro pendente vira PAGO. PIX e cartão continuam APROVADO. */
+    public void aoEntregarPedido() {
+        if (forma == FormaPagamento.DINHEIRO && status == StatusPagamento.PENDENTE) {
+            status = StatusPagamento.PAGO;
+        }
+    }
+
     public Long getId() { return id; }
     public UUID getCodigo() { return codigo; }
     public Long getPedidoId() { return pedidoId; }

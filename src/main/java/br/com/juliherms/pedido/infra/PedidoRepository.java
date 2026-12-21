@@ -50,4 +50,32 @@ public class PedidoRepository implements PanacheRepository<Pedido> {
         var q = find(where + "order by criadoEm desc, id desc", params);
         return new Pagina<>(q.page(Page.of(pagina, tamanho)).list(), pagina, tamanho, q.count());
     }
+
+    /** Pedidos prontos para retirada de todos os restaurantes, do mais antigo para o mais novo. */
+    public Pagina<Pedido> listarProntos(int pagina, int tamanho) {
+        var q = find("status = ?1 order by criadoEm asc, id asc", StatusPedido.PRONTO_PARA_RETIRADA);
+        return new Pagina<>(q.page(Page.of(pagina, tamanho)).list(), pagina, tamanho, q.count());
+    }
+
+    /** Só encontra pedidos atribuídos ao entregador: de outro, o pedido "não existe". */
+    public Optional<Pedido> buscarDoEntregador(UUID codigo, Long entregadorId) {
+        return find("codigo = ?1 and entregador.id = ?2", codigo, entregadorId).firstResultOptional();
+    }
+
+    /** Entregas do entregador (inclusive canceladas e entregues), do mais novo para o mais antigo. */
+    public Pagina<Pedido> listarDoEntregador(Long entregadorId, StatusPedido status, int pagina, int tamanho) {
+        var q = status == null
+                ? find("entregador.id = ?1 order by criadoEm desc, id desc", entregadorId)
+                : find("entregador.id = ?1 and status = ?2 order by criadoEm desc, id desc", entregadorId, status);
+        return new Pagina<>(q.page(Page.of(pagina, tamanho)).list(), pagina, tamanho, q.count());
+    }
+
+    /** Códigos das reservas (ainda não retiradas) feitas até o instante limite, para o job de expiração. */
+    public java.util.List<UUID> codigosComReservaAte(java.time.OffsetDateTime limite) {
+        return getEntityManager()
+                .createQuery("select p.codigo from Pedido p where p.status = :status and p.reservadoEm <= :limite order by p.reservadoEm", UUID.class)
+                .setParameter("status", StatusPedido.ENTREGADOR_ATRIBUIDO)
+                .setParameter("limite", limite)
+                .getResultList();
+    }
 }

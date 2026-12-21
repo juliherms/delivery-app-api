@@ -10,4 +10,12 @@ public class EntregadorRepository implements PanacheRepository<Entregador> {
     public boolean existePorCpf(String cpf) {
         return count("cpf", cpf) > 0;
     }
+
+    public java.util.Optional<Entregador> buscarPorUsuario(java.util.UUID usuario) {
+        return find("usuario.codigo", usuario).firstResultOptional();
+    }
+
+    public java.util.Optional<Entregador> buscarPorCodigo(java.util.UUID codigo) {
+        return find("codigo", codigo).firstResultOptional();
+    }
 }
