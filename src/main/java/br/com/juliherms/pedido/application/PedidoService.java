@@ -3,8 +3,12 @@ package br.com.juliherms.pedido.application;
 import br.com.juliherms.auth.application.UsuarioService;
 import br.com.juliherms.cliente.application.ClienteService;
 import br.com.juliherms.pagamento.application.PagamentoService;
+import br.com.juliherms.pagamento.domain.Bandeira;
 import br.com.juliherms.pagamento.domain.FormaPagamento;
 import br.com.juliherms.pagamento.domain.Pagamento;
+import br.com.juliherms.pagamento.domain.PagamentoAprovado;
+import br.com.juliherms.pagamento.domain.PagamentoExpirado;
+import br.com.juliherms.pagamento.domain.PagamentoRecusado;
 import br.com.juliherms.pedido.api.CriarPedidoRequest;
 import br.com.juliherms.pedido.api.PedidoResponse;
 import br.com.juliherms.pedido.api.PedidoResumoResponse;
@@ -22,6 +26,7 @@ import br.com.juliherms.shared.Pagina;
 import br.com.juliherms.shared.StatusAprovacao;
 import br.com.juliherms.shared.Violacoes;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Observes;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
 import java.util.ArrayList;
@@ -67,8 +72,9 @@ public class PedidoService {
         var codigos = request.itens().stream().map(i -> i.produtoCodigo()).toList();
         var produtos = cardapio.produtosPorCodigo(codigos);
 
-        if (request.formaPagamento() != FormaPagamento.DINHEIRO) {
-            throw NegocioException.regraViolada("Forma de pagamento ainda não disponível.");
+        var forma = request.formaPagamento();
+        if (forma != FormaPagamento.DINHEIRO && request.trocoPara() != null) {
+            throw NegocioException.regraViolada("O troco só vale para pagamento em dinheiro.");
         }
         if (!restaurante.isAberto()) {
             throw NegocioException.regraViolada("O restaurante está fechado.");
@@ -88,11 +94,24 @@ public class PedidoService {
         Endereco entrega = request.enderecoEntrega() != null
                 ? request.enderecoEntrega().paraEntidade()
                 : copiaDe(cliente.getEnderecos().get(0));
-        var pedido = Pedido.criar(cliente, restaurante, entrega, request.formaPagamento(), itens);
-        Pagamento.validarTroco(pedido.getTotal(), request.trocoPara());
+        var pedido = Pedido.criar(cliente, restaurante, entrega, forma, itens);
+        if (forma == FormaPagamento.DINHEIRO) {
+            Pagamento.validarTroco(pedido.getTotal(), request.trocoPara());
+        }
         repository.persistAndFlush(pedido);
-        var pagamento = pagamentos.criarDinheiro(pedido.getId(), pedido.getTotal(), request.trocoPara());
-        LOG.infof("Pedido criado codigo=%s restaurante=%s total=%s", pedido.getCodigo(), restaurante.getCodigo(), pedido.getTotal());
+        // PIX e cartão disparam eventos que confirmam ou cancelam o pedido (ver os métodos @Observes abaixo)
+        var pagamento = switch (forma) {
+            case DINHEIRO -> pagamentos.criarDinheiro(pedido.getId(), pedido.getTotal(), request.trocoPara());
+            case PIX -> pagamentos.criarPix(pedido.getId(), pedido.getTotal());
+            case CARTAO_CREDITO -> {
+                // só os 4 últimos dígitos e a bandeira seguem adiante; número e CVV ficam aqui
+                String numero = request.cartao().numero();
+                yield pagamentos.criarCartao(pedido.getId(), pedido.getTotal(),
+                        numero.substring(numero.length() - 4), Bandeira.de(numero));
+            }
+        };
+        LOG.infof("Pedido criado codigo=%s restaurante=%s forma=%s status=%s total=%s", pedido.getCodigo(),
+                restaurante.getCodigo(), forma, pedido.getStatus(), pedido.getTotal());
         return PedidoResponse.de(pedido, pagamento, false);
     }
 
@@ -159,6 +178,46 @@ public class PedidoService {
         var pedido = repository.buscarPorCodigo(codigo).orElseThrow(PedidoService::naoEncontrado);
         Long usuarioId = usuarios.buscarPorCodigo(admin).getId();
         return transitar(pedido, StatusPedido.CANCELADO, Ator.ADMIN, usuarioId, motivo, true);
+    }
+
+    // ---------- pagamento (eventos e simulação)
+
+    /** Pagamento aprovado confirma o pedido (ator Sistema). Roda na transação de quem disparou o evento. */
+    void aoPagamentoAprovado(@Observes PagamentoAprovado evento) {
+        transitarPeloSistema(evento.pedidoId(), StatusPedido.CONFIRMADO, null);
+    }
+
+    void aoPagamentoRecusado(@Observes PagamentoRecusado evento) {
+        transitarPeloSistema(evento.pedidoId(), StatusPedido.CANCELADO, "pagamento recusado");
+    }
+
+    void aoPagamentoExpirado(@Observes PagamentoExpirado evento) {
+        transitarPeloSistema(evento.pedidoId(), StatusPedido.CANCELADO, "pagamento expirado");
+    }
+
+    private void transitarPeloSistema(Long pedidoId, StatusPedido novo, String motivo) {
+        var pedido = repository.findById(pedidoId);
+        if (pedido == null) {
+            throw new IllegalStateException("Pagamento sem pedido: " + pedidoId);
+        }
+        pedido.avancarPara(novo, Ator.SISTEMA, null, motivo);
+        LOG.infof("Pedido %s agora está %s (sistema)", pedido.getCodigo(), novo);
+    }
+
+    /** Só dev e test (a rota é removida dos demais perfis). Cliente dono ou Admin aprovam o PIX na hora. */
+    @Transactional
+    public PedidoResponse simularConfirmacaoPix(UUID usuario, boolean admin, UUID codigoPagamento) {
+        var pagamento = pagamentos.buscarPorCodigo(codigoPagamento)
+                .orElseThrow(() -> NegocioException.naoEncontrado("Pagamento não encontrado."));
+        var pedido = repository.findById(pagamento.getPedidoId());
+        if (!admin) {
+            var cliente = clientes.buscarPorUsuario(usuario);
+            if (!pedido.getCliente().getId().equals(cliente.getId())) {
+                throw NegocioException.naoEncontrado("Pagamento não encontrado.");
+            }
+        }
+        pagamentos.aprovarPix(codigoPagamento);
+        return resposta(pedido, admin);
     }
 
     // ---------- auxiliares

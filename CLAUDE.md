@@ -102,7 +102,7 @@ Dentro de cada módulo:
 - **Entregador**: usuario, cpf, veiculo, status (`PENDENTE_APROVACAO` | `ATIVO` | `BLOQUEADO`), disponivel
 - **Pedido**: cliente, restaurante, entregador (opcional), enderecoEntrega (cópia), itens, subtotal, taxaEntrega, total, formaPagamento, status, criadoEm
 - **ItemPedido**: produto, nomeProduto (cópia), precoUnitario (cópia), quantidade, observacao, subtotal
-- **Pagamento**: pedido, forma (`DINHEIRO` | `PIX` | `CARTAO_CREDITO`), status, valor, trocoPara (só dinheiro), codigoPix (simulado), ultimos4DigitosCartao, transacaoId
+- **Pagamento**: codigo (UUID), pedido, forma (`DINHEIRO` | `PIX` | `CARTAO_CREDITO`), status, valor, trocoPara (só dinheiro), codigoPix (simulado), expiraEm (PIX), ultimos4DigitosCartao, bandeira, transacaoId
 - **HistoricoStatusPedido**: pedido, statusAnterior, statusNovo, alteradoPor, alteradoEm
 
 ### Regras de negócio
@@ -179,12 +179,12 @@ public interface ProcessadorPagamento {
 | Forma | Comportamento simulado |
 |---|---|
 | `DINHEIRO` | Sem processamento. Se `trocoPara` for informado, deve ser ≥ total. |
-| `PIX` | Gera um `codigoPix` fake (copia-e-cola) e fica `PENDENTE`. Um job do `quarkus-scheduler` aprova após ~10s. Expira em 15 min → pedido `CANCELADO`. Também existe o endpoint `POST /pagamentos/{id}/simular-confirmacao` (somente no perfil `dev`/`test`). |
-| `CARTAO_CREDITO` | Aprovação síncrona. **Regra de teste:** um cartão terminado em `0000` é **recusado**; os demais são aprovados. |
+| `PIX` | Pedido nasce `AGUARDANDO_PAGAMENTO`; gera um `codigoPix` fake (copia-e-cola) e o pagamento fica `PENDENTE`. Um job do `quarkus-scheduler` aprova após ~10s (`APROVADO` → pedido `CONFIRMADO` pelo Sistema). Expira em 15 min → pagamento `EXPIRADO` e pedido `CANCELADO` pelo Sistema (motivo "pagamento expirado"). Tempos configuráveis por propriedade (`delivery.pix.*`); no perfil `test` o scheduler fica desligado e os testes chamam o serviço direto; em produção a aprovação automática segue **ligada por escolha** (não há gateway real), e `delivery.pix.aprovacao-automatica=false` deixa só a expiração rodar. Também existe o endpoint `POST /pagamentos/{codigo}/simular-confirmacao` (somente no perfil `dev`/`test`). |
+| `CARTAO_CREDITO` | Aprovação síncrona: o pedido já nasce `CONFIRMADO` e o pagamento `APROVADO`. **Regra de teste:** um cartão terminado em `0000` é **recusado**: `POST /pedidos` devolve `201` com o pedido já `CANCELADO` pelo Sistema (motivo "pagamento recusado") e o pagamento `RECUSADO`. O corpo traz número (13 a 19 dígitos), validade `MM/AAAA` não vencida, CVV (3 ou 4 dígitos) e titular; **sem validação de Luhn**; a bandeira é derivada do prefixo. |
 
 **Nunca persista** o número completo do cartão nem o CVV, nem mesmo na simulação. Guarde só os 4 últimos dígitos e a bandeira.
 
-Status de pagamento: `PENDENTE` → `APROVADO` | `RECUSADO` | `EXPIRADO`; dinheiro: `PENDENTE` → `PAGO` (na entrega) | `CANCELADO` (pedido cancelado); `APROVADO` → `ESTORNADO` (simulado, imediato) quando o pedido é cancelado. Um pagamento aprovado dispara um CDI Event que confirma o pedido.
+Status de pagamento: `PENDENTE` → `APROVADO` | `RECUSADO` | `EXPIRADO`; dinheiro: `PENDENTE` → `PAGO` (na entrega) | `CANCELADO` (pedido cancelado); `APROVADO` → `ESTORNADO` (simulado, imediato) quando o pedido é cancelado. PIX cancelado pelo cliente com o pagamento ainda `PENDENTE` vira `CANCELADO` (como no dinheiro; `EXPIRADO` é só por tempo). Um pagamento aprovado dispara um CDI Event que confirma o pedido. `trocoPara` só vale para dinheiro (`422` nas outras formas). Pedido `AGUARDANDO_PAGAMENTO` não aparece para o restaurante (some da listagem e o detalhe retorna `404`) até virar `CONFIRMADO`.
 
 ---
 
@@ -206,6 +206,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - `GET /pedidos/{id}/status` → status atual + histórico
 - `GET /pedidos/{id}/acompanhamento` → **SSE** (`text/event-stream`) com as mudanças de status em tempo real (**fora das fatias 3 a 5**; por ora o acompanhamento é `GET /pedidos/{id}/status`)
 - `POST /pedidos/{id}/cancelar`
+- `POST /pagamentos/{codigo}/simular-confirmacao` → aprova um PIX pendente na hora (**só nos perfis `dev`/`test`**; dono do pedido ou `ADMIN`)
 
 **Restaurante** (`RESTAURANTE`)
 - CRUD `/restaurantes/me/categorias` e `/restaurantes/me/produtos`

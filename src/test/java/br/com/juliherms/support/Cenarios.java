@@ -58,6 +58,29 @@ public final class Cenarios {
         return m;
     }
 
+    public static final String CARTAO_APROVADO = "4111111111111111";
+    public static final String CARTAO_RECUSADO = "5555555555550000";
+
+    public static Map<String, Object> cartao(String numero) {
+        var m = new HashMap<String, Object>();
+        m.put("numero", numero);
+        m.put("validade", "12/" + (java.time.Year.now().getValue() + 2));
+        m.put("cvv", "123");
+        m.put("titular", "ANA CLIENTE");
+        return m;
+    }
+
+    /** Pedido PIX: 2 Margheritas e 3 Sucos (total 116,40). */
+    public static Map<String, Object> pedidoPix(Loja loja) {
+        return pedido(loja.dono().codigo(), "PIX", List.of(item(loja.margherita(), 2, "sem cebola"), item(loja.suco(), 3, null)));
+    }
+
+    public static Map<String, Object> pedidoCartao(Loja loja, String numero) {
+        var m = pedido(loja.dono().codigo(), "CARTAO_CREDITO", List.of(item(loja.margherita(), 2, "sem cebola"), item(loja.suco(), 3, null)));
+        m.put("cartao", cartao(numero));
+        return m;
+    }
+
     /** Cria o pedido e devolve o código. */
     public static String criar(Cli cliente, Map<String, Object> corpo) {
         return Api.enviar("POST", cliente.token(), "/pedidos", corpo).statusCode(201).extract().path("codigo");
