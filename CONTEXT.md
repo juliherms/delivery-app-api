@@ -84,3 +84,5 @@ Glossário da linguagem do domínio. Sem detalhes de implementação.
 
 **Entregas disponíveis** — pedidos prontos para retirada que um entregador aprovado e disponível pode aceitar.
 
+
+**Acompanhamento (do pedido)** — fluxo contínuo de eventos que o cliente dono assina para receber, em tempo real, cada mudança de status do pedido até ele ser entregue ou cancelado. _Avoid_: notificação (push), rastreamento (GPS).
