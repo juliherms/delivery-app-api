@@ -26,6 +26,40 @@ public final class Cenarios {
         return new Cli(Api.tokenDe(email, Dados.SENHA), email, cpf);
     }
 
+    /** Entregador cadastrado e logado (o status e a disponibilidade dependem do método usado). */
+    public record Ent(String token, String codigo, String email, String cpf) {
+    }
+
+    /** Entregador recém-cadastrado: PENDENTE_APROVACAO e indisponível. */
+    public static Ent entregadorPendente() {
+        String email = Dados.email();
+        String cpf = Dados.cpf();
+        String codigo = Api.post("/entregadores", Dados.entregador(email, cpf)).statusCode(201).extract().path("codigo");
+        return new Ent(Api.tokenDe(email, Dados.SENHA), codigo, email, cpf);
+    }
+
+    /** Entregador aprovado pelo Admin, ainda indisponível. */
+    public static Ent entregadorAtivo() {
+        var e = entregadorPendente();
+        Api.enviar("PATCH", Api.tokenAdmin(), "/admin/entregadores/" + e.codigo() + "/status", Map.of("status", "ATIVO")).statusCode(200);
+        return e;
+    }
+
+    /** Entregador aprovado e com a disponibilidade ligada: pronto para aceitar. */
+    public static Ent entregador() {
+        var e = entregadorAtivo();
+        Api.enviar("PATCH", e.token(), "/entregadores/me/disponibilidade", Map.of("disponivel", true)).statusCode(200);
+        return e;
+    }
+
+    /** Pedido em dinheiro criado, aceito e marcado como pronto para retirada. */
+    public static String pedidoPronto(Cli cliente, Loja loja) {
+        String pedido = criar(cliente, loja);
+        aceitar(loja, pedido);
+        pronto(loja, pedido);
+        return pedido;
+    }
+
     public static Loja loja() {
         var dono = Api.restauranteAtivo();
         Api.enviar("PATCH", dono.token(), "/restaurantes/me/abertura", Map.of("aberto", true)).statusCode(200);

@@ -33,7 +33,10 @@ public final class Api {
     }
 
     public static ValidatableResponse enviar(String metodo, String token, String caminho, Object corpo) {
-        var req = given().auth().oauth2(token).contentType(ContentType.JSON);
+        var req = given().contentType(ContentType.JSON);
+        if (token != null) {
+            req = req.auth().oauth2(token);
+        }
         if (corpo != null) {
             req = req.body(corpo);
         }

@@ -155,6 +155,12 @@ class PedidoDominioTest {
         // cliente: antes do aceite
         s.add(new Transicao(StatusPedido.AGUARDANDO_PAGAMENTO, StatusPedido.CANCELADO, Ator.CLIENTE));
         s.add(new Transicao(StatusPedido.CONFIRMADO, StatusPedido.CANCELADO, Ator.CLIENTE));
+        // entregador: aceite (reserva), retirada, entrega e desistência (o sistema também devolve a reserva expirada)
+        s.add(new Transicao(StatusPedido.PRONTO_PARA_RETIRADA, StatusPedido.ENTREGADOR_ATRIBUIDO, Ator.ENTREGADOR));
+        s.add(new Transicao(StatusPedido.ENTREGADOR_ATRIBUIDO, StatusPedido.SAIU_PARA_ENTREGA, Ator.ENTREGADOR));
+        s.add(new Transicao(StatusPedido.SAIU_PARA_ENTREGA, StatusPedido.ENTREGUE, Ator.ENTREGADOR));
+        s.add(new Transicao(StatusPedido.ENTREGADOR_ATRIBUIDO, StatusPedido.PRONTO_PARA_RETIRADA, Ator.ENTREGADOR));
+        s.add(new Transicao(StatusPedido.ENTREGADOR_ATRIBUIDO, StatusPedido.PRONTO_PARA_RETIRADA, Ator.SISTEMA));
         // sistema: pagamento aprovado confirma; recusado ou expirado cancela
         s.add(new Transicao(StatusPedido.AGUARDANDO_PAGAMENTO, StatusPedido.CONFIRMADO, Ator.SISTEMA));
         s.add(new Transicao(StatusPedido.AGUARDANDO_PAGAMENTO, StatusPedido.CANCELADO, Ator.SISTEMA));

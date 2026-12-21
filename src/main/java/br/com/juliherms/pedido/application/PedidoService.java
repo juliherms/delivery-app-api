@@ -2,6 +2,7 @@ package br.com.juliherms.pedido.application;
 
 import br.com.juliherms.auth.application.UsuarioService;
 import br.com.juliherms.cliente.application.ClienteService;
+import br.com.juliherms.entrega.domain.Entregador;
 import br.com.juliherms.pagamento.application.PagamentoService;
 import br.com.juliherms.pagamento.domain.Bandeira;
 import br.com.juliherms.pagamento.domain.FormaPagamento;
@@ -23,12 +24,16 @@ import br.com.juliherms.restaurante.application.RestauranteService;
 import br.com.juliherms.shared.Endereco;
 import br.com.juliherms.shared.NegocioException;
 import br.com.juliherms.shared.Pagina;
+import br.com.juliherms.shared.PedidoEntregue;
 import br.com.juliherms.shared.StatusAprovacao;
 import br.com.juliherms.shared.Violacoes;
 import jakarta.enterprise.context.ApplicationScoped;
+import jakarta.enterprise.event.Event;
 import jakarta.enterprise.event.Observes;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
+import java.time.Duration;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.UUID;
 import org.jboss.logging.Logger;
@@ -48,15 +53,18 @@ public class PedidoService {
     private final CardapioService cardapio;
     private final PagamentoService pagamentos;
     private final UsuarioService usuarios;
+    private final Event<PedidoEntregue> entregue;
 
     public PedidoService(PedidoRepository repository, ClienteService clientes, RestauranteService restaurantes,
-            CardapioService cardapio, PagamentoService pagamentos, UsuarioService usuarios) {
+            CardapioService cardapio, PagamentoService pagamentos, UsuarioService usuarios,
+            Event<PedidoEntregue> entregue) {
         this.repository = repository;
         this.clientes = clientes;
         this.restaurantes = restaurantes;
         this.cardapio = cardapio;
         this.pagamentos = pagamentos;
         this.usuarios = usuarios;
+        this.entregue = entregue;
     }
 
     // ---------- cliente
@@ -228,12 +236,24 @@ public class PedidoService {
         return transitar(pedido, novo, Ator.RESTAURANTE, restaurante.getUsuario().getId(), motivo, true);
     }
 
-    /** Aplica a transição, cancela o pagamento em dinheiro se for o caso e detecta conflito de concorrência. */
+    /** Aplica a transição pedida pelo restaurante, cliente ou Admin e devolve o pedido. */
     private PedidoResponse transitar(Pedido pedido, StatusPedido novo, Ator ator, Long usuarioId, String motivo,
             boolean incluirCliente) {
-        pedido.avancarPara(novo, ator, usuarioId, motivo);
+        aplicar(pedido, novo, () -> pedido.avancarPara(novo, ator, usuarioId, motivo));
+        return resposta(pedido, incluirCliente);
+    }
+
+    /**
+     * Executa a mudança, cancela ou estorna o pagamento se o pedido foi cancelado, avisa a entrega ao pagamento (dinheiro
+     * vira PAGO) e detecta conflito de concorrência. Tudo na transação do chamador.
+     */
+    private void aplicar(Pedido pedido, StatusPedido novo, Runnable mudanca) {
+        mudanca.run();
         if (novo == StatusPedido.CANCELADO) {
             pagamentos.cancelarDoPedido(pedido.getId());
+        }
+        if (novo == StatusPedido.ENTREGUE) {
+            entregue.fire(new PedidoEntregue(pedido.getId()));
         }
         try {
             repository.flush();
@@ -244,7 +264,82 @@ public class PedidoService {
             throw e;
         }
         LOG.infof("Pedido %s agora está %s", pedido.getCodigo(), novo);
-        return resposta(pedido, incluirCliente);
+    }
+
+    // ---------- entrega (entidades devolvidas dentro da transação do EntregaService)
+
+    @Transactional
+    public Pagina<Pedido> prontosParaRetirada(int pagina, int tamanho) {
+        return repository.listarProntos(pagina, tamanho);
+    }
+
+    /** Aceite: reserva o pedido para o entregador. O lock otimista barra o aceite duplo (um 200 e um 409). */
+    @Transactional
+    public Pedido reservar(Entregador entregador, UUID codigo) {
+        var pedido = repository.buscarPorCodigo(codigo).orElseThrow(PedidoService::naoEncontrado);
+        aplicar(pedido, StatusPedido.ENTREGADOR_ATRIBUIDO, () -> pedido.reservar(entregador));
+        return pedido;
+    }
+
+    @Transactional
+    public Pedido retirar(Long entregadorId, Long usuarioId, UUID codigo) {
+        var pedido = pedidoDoEntregador(entregadorId, codigo);
+        aplicar(pedido, StatusPedido.SAIU_PARA_ENTREGA,
+                () -> pedido.avancarPara(StatusPedido.SAIU_PARA_ENTREGA, Ator.ENTREGADOR, usuarioId, null));
+        return pedido;
+    }
+
+    @Transactional
+    public Pedido entregar(Long entregadorId, Long usuarioId, UUID codigo) {
+        var pedido = pedidoDoEntregador(entregadorId, codigo);
+        aplicar(pedido, StatusPedido.ENTREGUE,
+                () -> pedido.avancarPara(StatusPedido.ENTREGUE, Ator.ENTREGADOR, usuarioId, null));
+        return pedido;
+    }
+
+    /** Desistência antes da retirada: o pedido volta à lista e perde o vínculo com o entregador. */
+    @Transactional
+    public Pedido desistir(Long entregadorId, Long usuarioId, UUID codigo, String motivo) {
+        var pedido = pedidoDoEntregador(entregadorId, codigo);
+        aplicar(pedido, StatusPedido.PRONTO_PARA_RETIRADA,
+                () -> pedido.liberarReserva(Ator.ENTREGADOR, usuarioId, motivo));
+        return pedido;
+    }
+
+    @Transactional
+    public Pedido detalheDoEntregador(Long entregadorId, UUID codigo) {
+        return pedidoDoEntregador(entregadorId, codigo);
+    }
+
+    @Transactional
+    public Pagina<Pedido> listarDoEntregador(Long entregadorId, StatusPedido status, int pagina, int tamanho) {
+        return repository.listarDoEntregador(entregadorId, status, pagina, tamanho);
+    }
+
+    private Pedido pedidoDoEntregador(Long entregadorId, UUID codigo) {
+        return repository.buscarDoEntregador(codigo, entregadorId).orElseThrow(PedidoService::naoEncontrado);
+    }
+
+    // ---------- expiração da reserva (job)
+
+    @Transactional
+    public java.util.List<UUID> codigosComReservaVencida(OffsetDateTime agora, Duration validade) {
+        return repository.codigosComReservaAte(agora.minus(validade));
+    }
+
+    /**
+     * Devolve à lista uma reserva não retirada que passou do prazo. Cada pedido roda na própria transação: se a retirada
+     * vencer a corrida, o conflito derruba só esta tentativa e o pedido segue em SAIU_PARA_ENTREGA.
+     */
+    @Transactional(Transactional.TxType.REQUIRES_NEW)
+    public void liberarReservaExpirada(UUID codigo, OffsetDateTime agora, Duration validade) {
+        var pedido = repository.buscarPorCodigo(codigo).orElse(null);
+        if (pedido == null || pedido.getStatus() != StatusPedido.ENTREGADOR_ATRIBUIDO || pedido.getReservadoEm() == null
+                || pedido.getReservadoEm().plus(validade).isAfter(agora)) {
+            return;
+        }
+        aplicar(pedido, StatusPedido.PRONTO_PARA_RETIRADA,
+                () -> pedido.liberarReserva(Ator.SISTEMA, null, "reserva expirada"));
     }
 
     private PedidoResponse resposta(Pedido pedido, boolean incluirCliente) {

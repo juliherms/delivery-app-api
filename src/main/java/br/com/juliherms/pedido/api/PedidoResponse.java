@@ -16,7 +16,8 @@ import java.util.UUID;
 
 /** Detalhe do pedido. {@code cliente} só aparece para o restaurante (nome e telefone, nunca CPF nem email). */
 @JsonInclude(JsonInclude.Include.NON_NULL)
-public record PedidoResponse(UUID codigo, RestauranteRef restaurante, ClienteRef cliente, StatusPedido status,
+public record PedidoResponse(UUID codigo, RestauranteRef restaurante, ClienteRef cliente, EntregadorRef entregador,
+        StatusPedido status,
         FormaPagamento formaPagamento, List<ItemResponse> itens, EnderecoResponse enderecoEntrega,
         BigDecimal subtotal, BigDecimal taxaEntrega, BigDecimal total, PagamentoResponse pagamento,
         OffsetDateTime criadoEm) {
@@ -25,6 +26,15 @@ public record PedidoResponse(UUID codigo, RestauranteRef restaurante, ClienteRef
     }
 
     public record ClienteRef(String nome, String telefone) {
+    }
+
+    /** Quem está entregando: só nome e veículo (nunca CPF, email nem telefone). Some se o pedido perde o entregador. */
+    public record EntregadorRef(String nome, String veiculo) {
+
+        public static EntregadorRef de(Pedido p) {
+            var e = p.getEntregador();
+            return e == null ? null : new EntregadorRef(e.getUsuario().getNome(), e.getVeiculo());
+        }
     }
 
     public record ItemResponse(String nomeProduto, BigDecimal precoUnitario, int quantidade, String observacao,
@@ -43,7 +53,7 @@ public record PedidoResponse(UUID codigo, RestauranteRef restaurante, ClienteRef
                 : null;
         return new PedidoResponse(p.getCodigo(),
                 new RestauranteRef(p.getRestaurante().getCodigo(), p.getRestaurante().getNome()),
-                cliente, p.getStatus(), p.getFormaPagamento(),
+                cliente, EntregadorRef.de(p), p.getStatus(), p.getFormaPagamento(),
                 p.getItens().stream().map(PedidoResponse::item).toList(),
                 EnderecoResponse.de(p.getEnderecoEntrega()), p.getSubtotal(), p.getTaxaEntrega(), p.getTotal(),
                 pagamento == null ? null : pagamento(pagamento, incluirCliente),

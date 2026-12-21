@@ -1,6 +1,7 @@
 package br.com.juliherms.pedido.domain;
 
 import br.com.juliherms.cliente.domain.Cliente;
+import br.com.juliherms.entrega.domain.Entregador;
 import br.com.juliherms.pagamento.domain.FormaPagamento;
 import br.com.juliherms.restaurante.domain.Restaurante;
 import br.com.juliherms.shared.Endereco;
@@ -44,6 +45,11 @@ public class Pedido {
     @ManyToOne(fetch = FetchType.LAZY)
     @JoinColumn(name = "restaurante_id")
     private Restaurante restaurante;
+    /** Quem reservou a entrega; limpo se o entregador desiste ou a reserva expira. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "entregador_id")
+    private Entregador entregador;
+    private OffsetDateTime reservadoEm;
     @OneToOne(cascade = CascadeType.ALL, fetch = FetchType.LAZY)
     @JoinColumn(name = "endereco_entrega_id")
     private Endereco enderecoEntrega;
@@ -108,11 +114,33 @@ public class Pedido {
         this.historico.add(new HistoricoStatusPedido(this, anterior, novo, ator, usuarioId, motivo));
     }
 
+    /** Aceite da entrega: reserva o pedido para o entregador (o lock otimista barra o aceite duplo). */
+    public void reservar(Entregador entregador) {
+        avancarPara(StatusPedido.ENTREGADOR_ATRIBUIDO, Ator.ENTREGADOR, entregador.getUsuario().getId(), null);
+        this.entregador = entregador;
+        this.reservadoEm = OffsetDateTime.now();
+    }
+
+    /** Desistência do entregador ou expiração da reserva: o pedido volta à lista e perde o vínculo. */
+    public void liberarReserva(Ator ator, Long usuarioId, String motivo) {
+        avancarPara(StatusPedido.PRONTO_PARA_RETIRADA, ator, usuarioId, motivo);
+        this.entregador = null;
+        this.reservadoEm = null;
+    }
+
+    public boolean atribuidoA(Long entregadorId) {
+        return entregador != null && entregadorId != null && entregadorId.equals(entregador.getId());
+    }
+
     private static boolean permitida(StatusPedido de, StatusPedido para, Ator ator) {
         return switch (para) {
             case CONFIRMADO -> ator == Ator.SISTEMA && de == StatusPedido.AGUARDANDO_PAGAMENTO;
             case EM_PREPARO -> ator == Ator.RESTAURANTE && de == StatusPedido.CONFIRMADO;
-            case PRONTO_PARA_RETIRADA -> ator == Ator.RESTAURANTE && de == StatusPedido.EM_PREPARO;
+            case PRONTO_PARA_RETIRADA -> (ator == Ator.RESTAURANTE && de == StatusPedido.EM_PREPARO)
+                    || ((ator == Ator.ENTREGADOR || ator == Ator.SISTEMA) && de == StatusPedido.ENTREGADOR_ATRIBUIDO);
+            case ENTREGADOR_ATRIBUIDO -> ator == Ator.ENTREGADOR && de == StatusPedido.PRONTO_PARA_RETIRADA;
+            case SAIU_PARA_ENTREGA -> ator == Ator.ENTREGADOR && de == StatusPedido.ENTREGADOR_ATRIBUIDO;
+            case ENTREGUE -> ator == Ator.ENTREGADOR && de == StatusPedido.SAIU_PARA_ENTREGA;
             case CANCELADO -> switch (ator) {
                 case CLIENTE -> de == StatusPedido.AGUARDANDO_PAGAMENTO || de == StatusPedido.CONFIRMADO;
                 case RESTAURANTE -> de == StatusPedido.CONFIRMADO || de == StatusPedido.EM_PREPARO;
@@ -120,7 +148,6 @@ public class Pedido {
                 case SISTEMA -> de == StatusPedido.AGUARDANDO_PAGAMENTO;
                 default -> false;
             };
-            // ENTREGADOR_ATRIBUIDO, SAIU_PARA_ENTREGA e ENTREGUE chegam na fatia 5.
             default -> false;
         };
     }
@@ -136,6 +163,8 @@ public class Pedido {
     public BigDecimal getTaxaEntrega() { return taxaEntrega; }
     public BigDecimal getTotal() { return total; }
     public OffsetDateTime getCriadoEm() { return criadoEm; }
+    public Entregador getEntregador() { return entregador; }
+    public OffsetDateTime getReservadoEm() { return reservadoEm; }
     public List<ItemPedido> getItens() { return itens; }
     public List<HistoricoStatusPedido> getHistorico() { return historico; }
 }

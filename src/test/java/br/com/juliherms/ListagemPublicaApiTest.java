@@ -42,7 +42,7 @@ class ListagemPublicaApiTest {
         Api.restauranteAtivo("Pizzaria Boa " + m, "Campinas");
 
         Api.get(null, "/restaurantes?nome=ACAI " + m).statusCode(200).body("content.nome", contains("Açaí " + m));
-        Api.get(null, "/restaurantes?nome=pizzaria").statusCode(200).body("content.nome", hasItem("Pizzaria Boa " + m));
+        Api.get(null, "/restaurantes?nome=PIZZARIA BOA " + m).statusCode(200).body("content.nome", contains("Pizzaria Boa " + m));
         Api.get(null, "/restaurantes?nome=" + m + "&cidade=sao paulo").statusCode(200)
                 .body("content.nome", contains("Açaí " + m));
         Api.get(null, "/restaurantes?nome=" + m + "&cidade=CAMPINAS").statusCode(200)

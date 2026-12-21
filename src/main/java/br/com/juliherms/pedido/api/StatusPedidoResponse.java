@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.UUID;
 
 /** Status atual e histórico em ordem cronológica. Só o perfil de quem alterou é exposto, nunca ids nem emails. */
-public record StatusPedidoResponse(UUID codigo, StatusPedido status, List<Historico> historico) {
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public record StatusPedidoResponse(UUID codigo, StatusPedido status, PedidoResponse.EntregadorRef entregador,
+        List<Historico> historico) {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record Historico(StatusPedido statusAnterior, StatusPedido statusNovo, Ator alteradoPor,
@@ -18,7 +20,7 @@ public record StatusPedidoResponse(UUID codigo, StatusPedido status, List<Histor
     }
 
     public static StatusPedidoResponse de(Pedido p) {
-        return new StatusPedidoResponse(p.getCodigo(), p.getStatus(), p.getHistorico().stream().map(StatusPedidoResponse::item).toList());
+        return new StatusPedidoResponse(p.getCodigo(), p.getStatus(), PedidoResponse.EntregadorRef.de(p), p.getHistorico().stream().map(StatusPedidoResponse::item).toList());
     }
 
     private static Historico item(HistoricoStatusPedido h) {

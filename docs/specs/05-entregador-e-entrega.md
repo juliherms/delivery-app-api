@@ -26,7 +26,7 @@ Fora desta fatia: GPS, avaliações, repasse ao entregador, filtro por região, 
 ## Decisões e escopo
 
 **Aprovação** (`PATCH /admin/entregadores/{codigo}/status`, só `ADMIN`; corpo `{ "status": "ATIVO" | "BLOQUEADO" }`)
-- Mesmas regras do restaurante: `PENDENTE_APROVACAO → ATIVO | BLOQUEADO` e `ATIVO ↔ BLOQUEADO`; nunca volta a `PENDENTE_APROVACAO` (`422`). Código inexistente: `404`. Resposta `200` com o entregador.
+- Mesmas regras do restaurante: `PENDENTE_APROVACAO → ATIVO | BLOQUEADO` e `ATIVO ↔ BLOQUEADO`; nunca volta a `PENDENTE_APROVACAO` ou repetir o status atual (`409`, como no restaurante). Código inexistente: `404`. Resposta `200` com o entregador.
 - **Bloquear** desliga a disponibilidade e impede aceites novos; **não** cancela entregas em andamento: o entregador bloqueado ainda pode retirar, entregar e desistir das que já reservou.
 
 **Disponibilidade** (`PATCH /entregadores/me/disponibilidade`, só `ENTREGADOR`; corpo `{ "disponivel": true | false }`)
@@ -104,7 +104,7 @@ Qualquer transição fora desta tabela e das tabelas das fatias anteriores retor
 |---|---|---|
 | E1 | Admin aprova entregador `PENDENTE_APROVACAO` | `200`, `ATIVO` |
 | E2 | Admin bloqueia entregador `ATIVO`; depois reativa | `200` nas duas; bloqueado fica com `disponivel = false` |
-| E3 | Admin tenta voltar entregador a `PENDENTE_APROVACAO`; código inexistente; token de ENTREGADOR | `422`; `404`; `403` |
+| E3 | Admin tenta voltar entregador a `PENDENTE_APROVACAO`; código inexistente; token de ENTREGADOR | `409`; `404`; `403` |
 | E4 | Entregador `PENDENTE_APROVACAO` liga disponibilidade | `422` |
 | E5 | Entregador `ATIVO` liga e desliga disponibilidade | `200`, `disponivel` reflete |
 | E6 | Entregador disponível lista os disponíveis (2 pedidos prontos de restaurantes diferentes) | só `PRONTO_PARA_RETIRADA`, mais antigo primeiro; traz restaurante, bairro e cidade da entrega, taxa e forma; **sem** nome, telefone, endereço completo do cliente nem troco |

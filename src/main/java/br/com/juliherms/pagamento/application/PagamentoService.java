@@ -11,9 +11,11 @@ import br.com.juliherms.pagamento.domain.ResultadoPagamento;
 import br.com.juliherms.pagamento.domain.StatusPagamento;
 import br.com.juliherms.pagamento.infra.PagamentoRepository;
 import br.com.juliherms.shared.NegocioException;
+import br.com.juliherms.shared.PedidoEntregue;
 import br.com.juliherms.shared.Violacoes;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.enterprise.event.Event;
+import jakarta.enterprise.event.Observes;
 import jakarta.enterprise.inject.Instance;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
@@ -110,9 +112,21 @@ public class PagamentoService {
         repository.buscarPorPedido(pedidoId).ifPresent(Pagamento::aoCancelarPedido);
     }
 
+    /** Pedido entregue: o dinheiro pendente vira PAGO. Roda na transação de quem disparou o evento. */
+    void aoPedidoEntregue(@Observes PedidoEntregue evento) {
+        repository.buscarPorPedido(evento.pedidoId()).ifPresent(Pagamento::aoEntregarPedido);
+    }
+
     @Transactional
     public Optional<Pagamento> buscarPorPedido(Long pedidoId) {
         return repository.buscarPorPedido(pedidoId);
+    }
+
+    /** Um pagamento por pedido, numa única consulta (evita N+1 nas listagens de entrega). */
+    @Transactional
+    public java.util.Map<Long, Pagamento> buscarPorPedidos(java.util.Collection<Long> pedidoIds) {
+        return repository.buscarPorPedidos(pedidoIds).stream()
+                .collect(java.util.stream.Collectors.toMap(Pagamento::getPedidoId, p -> p));
     }
 
     @Transactional
