@@ -45,4 +45,30 @@ class PedidoConsultasSqlTest {
         assertTrue(restauranteComDez <= restauranteComUm,
                 "listagem do restaurante: " + restauranteComUm + " com 1 pedido, " + restauranteComDez + " com 10");
     }
+
+    @Test
+    void deveManterConstanteONumeroDeConsultasDasListagensDeEntregas() {
+        var loja = Cenarios.loja();
+        var cli = Cenarios.cliente();
+        var entregador = Cenarios.entregador();
+        String primeiro = Cenarios.pedidoPronto(cli, loja);
+        Api.enviar("POST", entregador.token(), "/entregas/" + primeiro + "/aceitar", null).statusCode(200);
+        Cenarios.pedidoPronto(cli, loja);
+        Api.get(entregador.token(), "/entregas/disponiveis");
+        Api.get(entregador.token(), "/entregas/minhas");
+        long disponiveisComUm = consultasDe(() -> Api.get(entregador.token(), "/entregas/disponiveis?size=100").statusCode(200));
+        long minhasComUma = consultasDe(() -> Api.get(entregador.token(), "/entregas/minhas").statusCode(200));
+
+        assertTrue(disponiveisComUm > 0 && minhasComUma > 0, "medição zerada: " + disponiveisComUm + "/" + minhasComUma);
+        for (int i = 0; i < 6; i++) {
+            Cenarios.pedidoPronto(Cenarios.cliente(), loja);
+            String p = Cenarios.pedidoPronto(Cenarios.cliente(), loja);
+            Api.enviar("POST", entregador.token(), "/entregas/" + p + "/aceitar", null).statusCode(200);
+        }
+        long disponiveisComVarios = consultasDe(() -> Api.get(entregador.token(), "/entregas/disponiveis?size=100").statusCode(200));
+        long minhasComVarias = consultasDe(() -> Api.get(entregador.token(), "/entregas/minhas").statusCode(200));
+
+        assertTrue(disponiveisComVarios <= disponiveisComUm, "disponíveis: " + disponiveisComUm + " -> " + disponiveisComVarios);
+        assertTrue(minhasComVarias <= minhasComUma, "minhas: " + minhasComUma + " -> " + minhasComVarias);
+    }
 }

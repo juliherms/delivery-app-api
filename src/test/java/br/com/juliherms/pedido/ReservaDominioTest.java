@@ -132,12 +132,12 @@ class ReservaDominioTest {
     }
 
     @Test
-    void deveDizerSeOPedidoEstaAtribuidoAUmEntregador() {
+    void deveDizerQueNaoEstaAtribuidoQuandoNaoHaReservaOuOEntregadorNaoTemId() {
         var p = pedidoPronto();
-        var semId = entregador();
         assertFalse(p.atribuidoA(1L), "sem reserva não é de ninguém");
-        p.reservar(semId);
-        // o id só existe depois de persistido; sem id nenhum entregador "casa"
-        assertTrue(p.getEntregador() == semId);
+        assertFalse(p.atribuidoA(null), "id nulo não casa com ninguém");
+        p.reservar(entregador());
+        assertFalse(p.atribuidoA(null), "entregador ainda sem id não pode casar com id nulo");
+        assertFalse(p.atribuidoA(1L), "entregador ainda sem id não casa");
     }
 }
