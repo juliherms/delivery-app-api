@@ -47,7 +47,8 @@ public class MfaService {
 
     /**
      * Abre um desafio para o usuário (descartando o anterior) e envia o código ao e-mail dele.
-     * O envio acontece dentro da transação: se falhar, o desafio não é gravado.
+     * O envio acontece dentro da transação: se falhar, responde {@code 503} e nada é gravado (o desafio
+     * anterior, se houver, continua valendo).
      */
     @Transactional
     public DesafioResponse iniciar(Usuario usuario) {
@@ -55,7 +56,7 @@ public class MfaService {
         String codigo = codigos.gerar();
         var desafio = new DesafioMfa(usuario, codigos.hash(codigo), OffsetDateTime.now(relogio), validade);
         repository.persist(desafio);
-        enviador.enviar(usuario.getEmail(), codigo, validade);
+        enviarCodigo(usuario, codigo);
         LOG.infof("Desafio MFA criado usuario=%s desafio=%s", usuario.getCodigo(), desafio.getCodigo());
         return new DesafioResponse(desafio.getCodigo(), desafio.getExpiraEm());
     }
@@ -64,7 +65,8 @@ public class MfaService {
      * Gera um novo código para o mesmo desafio e o envia por e-mail; o código anterior deixa de valer.
      * Vale também para desafio expirado (é o caso de "o código não chegou ou venceu"), mas não para desafio
      * inexistente, concluído, esgotado ou de cliente inativado: esses devolvem a mesma resposta do verificar.
-     * Se o envio falhar, a transação é desfeita e o código anterior continua valendo.
+     * Se o envio falhar, responde {@code 503}: a transação é desfeita, o código anterior continua valendo e o
+     * intervalo mínimo não é consumido.
      */
     @Transactional
     public DesafioResponse reenviar(UUID codigoDesafio) {
@@ -81,7 +83,7 @@ public class MfaService {
         }
         String codigo = codigos.gerar();
         desafio.renovar(codigos.hash(codigo), agora, validade);
-        enviador.enviar(desafio.getUsuario().getEmail(), codigo, validade);
+        enviarCodigo(desafio.getUsuario(), codigo);
         LOG.infof("Código MFA reenviado desafio=%s", desafio.getCodigo());
         return new DesafioResponse(desafio.getCodigo(), desafio.getExpiraEm());
     }
@@ -107,6 +109,30 @@ public class MfaService {
         repository.delete(desafio);
         LOG.infof("Desafio MFA concluído usuario=%s desafio=%s", usuario.getCodigo(), desafio.getCodigo());
         return new LoginResponse(tokens.emitir(usuario), tokens.expiracaoSegundos());
+    }
+
+    /**
+     * Único ponto de envio: qualquer falha do adapter vira {@code 503}, que desfaz a transação. A resposta
+     * não traz detalhe interno, e o log guarda a causa sem o e-mail nem o código de acesso.
+     */
+    private void enviarCodigo(Usuario usuario, String codigo) {
+        try {
+            enviador.enviar(usuario.getEmail(), codigo, validade);
+        } catch (RuntimeException e) {
+            LOG.errorf("Falha ao enviar código MFA usuario=%s causa=%s: %s", usuario.getCodigo(),
+                    e.getClass().getSimpleName(), ocultar(e.getMessage(), usuario.getEmail(), codigo));
+            throw NegocioException.servicoIndisponivel(
+                    "Não foi possível enviar o código de acesso. Tente novamente em instantes.");
+        }
+    }
+
+    private static String ocultar(String mensagem, String email, String codigo) {
+        if (mensagem == null) {
+            return "(sem mensagem)";
+        }
+        return mensagem
+                .replaceAll("(?i)" + java.util.regex.Pattern.quote(email), "***")
+                .replace(codigo, "***");
     }
 
     private static NegocioException codigoInvalido() {
