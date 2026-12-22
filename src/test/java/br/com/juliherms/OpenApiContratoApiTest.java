@@ -1,0 +1,193 @@
+package br.com.juliherms;
+
+import static io.restassured.RestAssured.given;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import br.com.juliherms.support.Api;
+import br.com.juliherms.support.ContratoOpenApi;
+import java.nio.file.Path;
+import java.util.List;
+import java.util.Map;
+import org.junit.jupiter.api.Test;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * Fatia 8: contrato OpenAPI publicado em {@code /q/openapi} e teste-guarda. Os domínios ainda sem documentação ficam
+ * em {@link #PENDENTES}; cada ticket da fatia remove o seu e, ao fim, a lista some.
+ */
+@io.quarkus.test.junit.QuarkusTest
+class OpenApiContratoApiTest {
+
+    /** Prefixos de caminho dos domínios ainda não documentados (fatia 8, T2 a T5). */
+    private static final List<String> PENDENTES = List.of(
+            "/api/v1/clientes", "/api/v1/restaurantes", "/api/v1/pedidos", "/api/v1/pagamentos",
+            "/api/v1/entregadores", "/api/v1/entregas", "/api/v1/admin");
+
+    private static final String PROBLEM_JSON = "application/problem+json";
+
+    private static Map<String, Object> docLido;
+
+    /** Lido na primeira necessidade: o RestAssured só aponta para a porta de teste depois que o Quarkus sobe. */
+    private static synchronized Map<String, Object> doc() {
+        if (docLido == null) {
+            String json = given().accept("application/json").get("/q/openapi?format=json").then().statusCode(200).extract().asString();
+            docLido = JsonMapper.builder().build().readValue(json, new TypeReference<Map<String, Object>>() {
+            });
+        }
+        return docLido;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> mapa(Object o) {
+        return (Map<String, Object>) o;
+    }
+
+    private static Map<String, Object> operacao(String metodo, String caminho) {
+        var item = mapa(mapa(doc().get("paths")).get(caminho));
+        assertNotNull(item, "caminho ausente no contrato: " + caminho);
+        var op = item.get(metodo);
+        assertNotNull(op, "operação ausente no contrato: " + metodo.toUpperCase() + " " + caminho);
+        return mapa(op);
+    }
+
+    private static Map<String, Object> resposta(String metodo, String caminho, String codigo) {
+        var r = mapa(operacao(metodo, caminho).get("responses")).get(codigo);
+        assertNotNull(r, metodo.toUpperCase() + " " + caminho + " não declara a resposta " + codigo);
+        return mapa(r);
+    }
+
+    private static String refDe(Map<String, Object> resposta, String tipoMidia) {
+        return (String) mapa(mapa(mapa(resposta.get("content")).get(tipoMidia)).get("schema")).get("$ref");
+    }
+
+    @Test
+    void deveDescreverAApiEmPortuguesSemContatoNemLicenca() {
+        assertTrue(((String) doc().get("openapi")).startsWith("3."));
+        var info = mapa(doc().get("info"));
+        assertEquals("Delivery API", info.get("title"));
+        assertFalse(((String) info.get("description")).isBlank());
+        assertNotNull(info.get("version"));
+        assertNull(info.get("contact"));
+        assertNull(info.get("license"));
+    }
+
+    @Test
+    void deveUsarOPrefixoDaApiEmTodosOsCaminhos() {
+        var caminhos = mapa(doc().get("paths")).keySet();
+
+        caminhos.forEach(c -> assertTrue(c.startsWith("/api/v1/"), "caminho sem o prefixo /api/v1: " + c));
+        assertTrue(caminhos.containsAll(List.of("/api/v1/auth/login", "/api/v1/auth/mfa/verificar", "/api/v1/auth/mfa/reenviar")));
+    }
+
+    @Test
+    void deveManterOContratoCompletoEConsistenteComOCodigoEmTodosOsEndpoints() {
+        var doCodigo = ContratoOpenApi.operacoesDoCodigo(Path.of("target/classes"), "br/com/juliherms",
+                Thread.currentThread().getContextClassLoader());
+        assertTrue(doCodigo.size() >= 45, "poucas operações lidas do código: " + doCodigo.size());
+
+        var violacoes = ContratoOpenApi.violacoes(doc(), PENDENTES, doCodigo);
+
+        assertTrue(violacoes.isEmpty(), "Contrato OpenAPI fora do padrão:\n - " + String.join("\n - ", violacoes));
+    }
+
+    @Test
+    void deveDeclararOEsquemaBearerJwtEExigirOPapelSoNosEndpointsProtegidos() {
+        var esquema = mapa(mapa(mapa(doc().get("components")).get("securitySchemes")).get("bearerAuth"));
+        assertEquals("http", esquema.get("type"));
+        assertEquals("bearer", esquema.get("scheme"));
+        assertEquals("JWT", esquema.get("bearerFormat"));
+
+        assertEquals(List.of(Map.of("bearerAuth", List.of("ADMIN"))), operacao("get", "/api/v1/admin/pedidos").get("security"));
+        for (String publico : List.of("/api/v1/auth/login", "/api/v1/auth/mfa/verificar", "/api/v1/auth/mfa/reenviar")) {
+            assertNull(operacao("post", publico).get("security"), "endpoint público com exigência de segurança: " + publico);
+        }
+        assertNull(operacao("get", "/api/v1/restaurantes").get("security"));
+        assertNull(operacao("post", "/api/v1/clientes").get("security"));
+    }
+
+    @Test
+    void deveDocumentarOLoginComOTokenOuODesafioDaMfa() {
+        var schema = mapa(mapa(mapa(resposta("post", "/api/v1/auth/login", "200").get("content")).get("application/json")).get("schema"));
+
+        @SuppressWarnings("unchecked")
+        var opcoes = ((List<Map<String, Object>>) schema.get("oneOf")).stream().map(o -> (String) o.get("$ref")).toList();
+        assertEquals(List.of("#/components/schemas/LoginResponse", "#/components/schemas/DesafioResponse"), opcoes);
+        var schemas = mapa(mapa(doc().get("components")).get("schemas"));
+        assertEquals(List.of("token", "expiresIn"), List.copyOf(mapa(mapa(schemas.get("LoginResponse")).get("properties")).keySet()));
+        assertEquals(List.of("desafio", "expiraEm"), List.copyOf(mapa(mapa(schemas.get("DesafioResponse")).get("properties")).keySet()));
+    }
+
+    @Test
+    void deveDocumentarOsErrosDoAuthSoOndeOcorrem() {
+        var login = mapa(operacao("post", "/api/v1/auth/login").get("responses")).keySet();
+        var verificar = mapa(operacao("post", "/api/v1/auth/mfa/verificar").get("responses")).keySet();
+        var reenviar = mapa(operacao("post", "/api/v1/auth/mfa/reenviar").get("responses")).keySet();
+
+        assertEquals(List.of("200", "400", "401", "503"), login.stream().sorted().toList());
+        assertEquals(List.of("200", "400", "401"), verificar.stream().sorted().toList());
+        assertEquals(List.of("200", "400", "401", "429", "503"), reenviar.stream().sorted().toList());
+        for (String codigo : List.of("400", "401", "503")) {
+            assertEquals("#/components/schemas/ProblemDetails",
+                    refDe(resposta("post", "/api/v1/auth/login", codigo), PROBLEM_JSON));
+        }
+        var problema = mapa(mapa(mapa(doc().get("components")).get("schemas")).get("ProblemDetails"));
+        assertTrue(mapa(problema.get("properties")).keySet().containsAll(List.of("type", "title", "status", "detail", "errors")));
+    }
+
+    @Test
+    void deveDocumentarListagemPaginadaPorTipoConcretoComConteudoTipado() {
+        var ref = refDe(resposta("get", "/api/v1/restaurantes", "200"), "application/json");
+        assertEquals("#/components/schemas/PaginaRestauranteResumoResponse", ref);
+
+        var schemas = mapa(mapa(doc().get("components")).get("schemas"));
+        assertFalse(schemas.containsKey("Pagina"), "schema genérico Pagina no contrato");
+        var props = mapa(mapa(schemas.get("PaginaRestauranteResumoResponse")).get("properties"));
+        assertTrue(props.keySet().containsAll(List.of("content", "page", "size", "totalElements")));
+        assertEquals("#/components/schemas/RestauranteResumoResponse", mapa(mapa(props.get("content")).get("items")).get("$ref"));
+    }
+
+    @Test
+    void deveResponderOSwaggerUiNoPerfilDeTeste() {
+        int status = given().redirects().follow(false).get("/q/swagger-ui").statusCode();
+        assertTrue(status == 200 || status == 301 || status == 302 || status == 303 || status == 307, "status: " + status);
+        given().get("/q/swagger-ui/").then().statusCode(200);
+    }
+
+    /** O contrato não pode prometer corpo que a API não devolve: confere com respostas reais. */
+    @Test
+    void deveDocumentarOsErrosComoARealidadeOsDevolve() {
+        // 401 e 403 vêm da camada de segurança do Quarkus: sem corpo e sem content-type.
+        var semToken = given().get("/api/v1/admin/pedidos");
+        assertEquals(401, semToken.statusCode());
+        assertEquals("", semToken.asString());
+        assertTrue(semToken.contentType() == null || semToken.contentType().isEmpty(), "content-type: " + semToken.contentType());
+        var papelErrado = given().header("Authorization", "Bearer " + Api.cadastrarClienteELogar()).get("/api/v1/admin/pedidos");
+        assertEquals(403, papelErrado.statusCode());
+        assertEquals("", papelErrado.asString());
+        for (String codigo : List.of("401", "403")) {
+            var documentada = resposta("get", "/api/v1/admin/pedidos", codigo);
+            assertNull(documentada.get("content"), "401/403 documentados com corpo");
+            assertTrue(((String) documentada.get("description")).contains("Sem corpo"), "descrição: " + documentada.get("description"));
+        }
+
+        // 400 (query validada) e 404 (parâmetro de caminho) saem como Problem Details.
+        var queryInvalida = given().get("/api/v1/restaurantes?page=-1");
+        assertEquals(400, queryInvalida.statusCode());
+        assertEquals(PROBLEM_JSON, queryInvalida.contentType());
+        assertEquals("#/components/schemas/ProblemDetails", refDe(resposta("get", "/api/v1/restaurantes", "400"), PROBLEM_JSON));
+        var caminhoInvalido = given().header("Authorization", "Bearer " + Api.cadastrarClienteELogar()).get("/api/v1/pedidos/xyz");
+        assertEquals(404, caminhoInvalido.statusCode());
+        assertEquals(PROBLEM_JSON, caminhoInvalido.contentType());
+        assertEquals("#/components/schemas/ProblemDetails", refDe(resposta("get", "/api/v1/pedidos/{codigo}", "404"), PROBLEM_JSON));
+
+        // Enum inválido na query também resulta em 404 (e não 400).
+        var enumInvalido = given().header("Authorization", "Bearer " + Api.tokenAdmin()).get("/api/v1/admin/pedidos?status=XYZ");
+        assertEquals(404, enumInvalido.statusCode());
+        assertEquals("#/components/schemas/ProblemDetails", refDe(resposta("get", "/api/v1/admin/pedidos", "404"), PROBLEM_JSON));
+    }
+}

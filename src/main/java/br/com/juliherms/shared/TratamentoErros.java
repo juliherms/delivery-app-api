@@ -10,7 +10,7 @@ import org.jboss.resteasy.reactive.server.ServerExceptionMapper;
 
 public class TratamentoErros {
 
-    static final String PROBLEM_JSON = "application/problem+json";
+    static final String PROBLEM_JSON = ProblemDetails.MEDIA_TYPE;
 
     @ServerExceptionMapper
     public RestResponse<ProblemDetails> negocio(NegocioException e) {

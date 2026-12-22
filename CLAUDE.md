@@ -35,7 +35,7 @@ API REST de delivery que:
   - `quarkus-hibernate-validator` — validação de entrada
   - `quarkus-smallrye-jwt` + `quarkus-smallrye-jwt-build` — autenticação JWT
   - `quarkus-elytron-security-common` — hash de senha (bcrypt)
-  - `quarkus-smallrye-openapi` — documentação OpenAPI/Swagger UI
+  - `quarkus-smallrye-openapi` — contrato OpenAPI em `/q/openapi` (todos os perfis) e Swagger UI (só em `dev`/`test`); fatia 8
   - `quarkus-smallrye-health` — health checks
   - `quarkus-scheduler` — confirmação assíncrona dos pagamentos simulados
   - `quarkus-mailer` — envio do código de acesso (MFA e verificação do e-mail) ao cliente; adicionada na fatia 7 porque não há outro canal para entregar o código. Fica atrás de uma interface (como `ProcessadorPagamento`); em `dev`/`test` o Quarkus guarda os e-mails em memória, sem SMTP
@@ -54,7 +54,8 @@ API REST de delivery que:
 ./mvnw package -Dquarkus.package.jar.type=uber-jar   # gera o jar
 ```
 
-- Swagger UI: `http://localhost:8080/q/swagger-ui`
+- Swagger UI: `http://localhost:8080/q/swagger-ui` (só em `dev`/`test`)
+- Contrato OpenAPI: `http://localhost:8080/q/openapi` (JSON com `?format=json`; existe em todos os perfis)
 - Health: `http://localhost:8080/q/health`
 
 ---
@@ -245,6 +246,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 - Listagens são **paginadas** (`page`, `size`, padrão 20, máximo 100) e retornam `{ content, page, size, totalElements }`.
 - Erros seguem o **RFC 7807 (Problem Details)**: `type`, `title`, `status`, `detail`, `errors[]` (para validação).
   Isso vale para **todo** erro de entrada: JSON malformado, tipo errado, enum inválido (`400`, título "Corpo da requisição inválido", sem expor classes internas) e corpo ausente (`400`, `errors[].campo = "corpo"`). Todo parâmetro de corpo de um Resource é `@NotNull @Valid`.
+- `401` (sem token ou token inválido) e `403` (perfil sem permissão) vêm da camada de segurança do Quarkus e saem **sem corpo**; o contrato OpenAPI os documenta assim. O `401` do login e da MFA é de negócio e sai com Problem Details.
 - Códigos: `201` + header `Location` na criação, `204` sem corpo, `400` validação, `401` sem token, `403` sem permissão, `404` não encontrado, `409` conflito/transição inválida, `422` regra de negócio violada.
 - Use `@RolesAllowed` em todos os endpoints protegidos e **verifique a posse do recurso** (o cliente só vê os próprios pedidos; o restaurante só vê os pedidos dele).
 
@@ -302,6 +304,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 4. Não adicione dependências fora da seção 2 sem justificar.
 5. Se uma regra de negócio estiver ambígua, **pergunte** em vez de assumir, e atualize este arquivo com a decisão tomada.
 6. **Idioma:** todos os agentes (inclusive subagentes e skills como `/align`, `/setup` e `/triage`) devem fazer **perguntas ao usuário em português (pt-BR)**.
+7. **Documentação OpenAPI:** todo endpoint novo nasce com `@Operation(summary)` em português, `@Tag` e os erros de regra (`409`/`422`/`429`/`503`) que ele devolve; o `400`, o `401`/`403` e o `404` saem do `ErrosPadraoOASFilter` pela estrutura do endpoint. O teste `OpenApiContratoApiTest` (teste-guarda) falha dizendo qual `método + caminho` está fora do padrão.
 
 ---
 
