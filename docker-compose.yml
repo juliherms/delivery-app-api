@@ -33,6 +33,18 @@ services:
       timeout: 3s
       retries: 20
 
+  # Caixa de e-mail de teste: recebe o código de acesso da MFA em vez de enviá-lo de verdade.
+  # SMTP só na rede interna (porta 1025); a caixa web fica em http://localhost:8025. As mensagens não persistem.
+  mailpit:
+    image: axllent/mailpit:v1.35.1
+    ports:
+      - "8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
   api:
     build:
       context: .
@@ -43,6 +55,8 @@ services:
         condition: service_completed_successfully
       postgres:
         condition: service_healthy
+      mailpit:
+        condition: service_healthy
     ports:
       - "8080:8080"
     # QUARKUS_DATASOURCE_*, MFA_SEGREDO, ADMIN_EMAIL e ADMIN_SENHA_INICIAL vêm do arquivo de ambiente.
@@ -50,6 +64,11 @@ services:
     env_file:
       - docker/ambiente.env
     environment:
+      # SMTP do Mailpit. Fica aqui (e não no arquivo de ambiente) porque depende do nome do serviço do compose:
+      # um docker/ambiente.env antigo continua valendo.
+      QUARKUS_MAILER_HOST: mailpit
+      QUARKUS_MAILER_PORT: "1025"
+      QUARKUS_MAILER_START_TLS: DISABLED
       MP_JWT_VERIFY_PUBLICKEY_LOCATION: file:/chaves/publicKey.pem
       SMALLRYE_JWT_SIGN_KEY_LOCATION: file:/chaves/privateKey.pem
     volumes:
