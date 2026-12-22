@@ -125,6 +125,24 @@ class ContratoOpenApiGuardaTest {
     }
 
     @Test
+    void deveRecusarExemploComDadosQueParecemReais() {
+        String schemas = "{\"ProblemDetails\":{\"type\":\"object\"},\"Pessoa\":{\"properties\":{"
+                + "\"email\":{\"examples\":[\"maria@gmail.com\"]},\"cpf\":{\"examples\":[\"123.456.789-09\"]},"
+                + "\"cnpj\":{\"examples\":[\"12345678000195\"]},\"cartao\":{\"examples\":[\"5500000000000004\"]},"
+                + "\"ok1\":{\"examples\":[\"ana@exemplo.com\",\"529.982.247-25\",\"11.222.333/0001-81\",\"4111111111111111\"]}}}}";
+        var d = doc("{\"/api/v1/x\":{\"get\":" + operacao("X", "[\"X\"]", null, "{\"200\":{\"description\":\"ok\"}}") + "}}",
+                schemas);
+
+        var v = ContratoOpenApi.violacoes(d, List.of(), Set.of("GET /api/v1/x"));
+
+        assertEquals(4, v.size(), v.toString());
+        assertTrue(v.stream().anyMatch(s -> s.contains("e-mail") && s.contains("maria@gmail.com")));
+        assertTrue(v.stream().anyMatch(s -> s.contains("CPF") && s.contains("123.456.789-09")));
+        assertTrue(v.stream().anyMatch(s -> s.contains("CNPJ") && s.contains("12345678000195")));
+        assertTrue(v.stream().anyMatch(s -> s.contains("cartão") && s.contains("5500000000000004")));
+    }
+
+    @Test
     void deveMontarOCaminhoDoCodigoComPrefixoBarrasERegexDeParametro() {
         assertEquals("/api/v1/pedidos/{codigo}/cancelar", ContratoOpenApi.normalizar("/pedidos", "{codigo}/cancelar"));
         assertEquals("/api/v1/auth", ContratoOpenApi.normalizar("auth/", ""));

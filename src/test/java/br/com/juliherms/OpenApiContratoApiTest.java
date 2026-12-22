@@ -25,7 +25,7 @@ class OpenApiContratoApiTest {
 
     /** Prefixos de caminho dos domínios ainda não documentados (fatia 8, T2 a T5). */
     private static final List<String> PENDENTES = List.of(
-            "/api/v1/clientes", "/api/v1/restaurantes", "/api/v1/pedidos", "/api/v1/pagamentos",
+            "/api/v1/restaurantes/me/pedidos", "/api/v1/pedidos", "/api/v1/pagamentos",
             "/api/v1/entregadores", "/api/v1/entregas", "/api/v1/admin");
 
     private static final String PROBLEM_JSON = "application/problem+json";
@@ -108,6 +108,81 @@ class OpenApiContratoApiTest {
         }
         assertNull(operacao("get", "/api/v1/restaurantes").get("security"));
         assertNull(operacao("post", "/api/v1/clientes").get("security"));
+    }
+
+    @Test
+    void deveExigirOPapelCertoNosEndpointsDeClientesERestaurantes() {
+        for (String op : List.of("get /api/v1/clientes/me", "put /api/v1/clientes/me")) {
+            assertEquals(List.of(Map.of("bearerAuth", List.of("CLIENTE"))), operacao(op.split(" ")[0], op.split(" ")[1]).get("security"), op);
+        }
+        for (String op : List.of("get /api/v1/restaurantes/me", "patch /api/v1/restaurantes/me/abertura",
+                "post /api/v1/restaurantes/me/categorias", "get /api/v1/restaurantes/me/categorias",
+                "put /api/v1/restaurantes/me/categorias/{codigo}", "delete /api/v1/restaurantes/me/categorias/{codigo}",
+                "post /api/v1/restaurantes/me/produtos", "get /api/v1/restaurantes/me/produtos",
+                "put /api/v1/restaurantes/me/produtos/{codigo}", "delete /api/v1/restaurantes/me/produtos/{codigo}")) {
+            assertEquals(List.of(Map.of("bearerAuth", List.of("RESTAURANTE"))), operacao(op.split(" ")[0], op.split(" ")[1]).get("security"), op);
+        }
+        for (String op : List.of("post /api/v1/clientes", "post /api/v1/restaurantes", "get /api/v1/restaurantes",
+                "get /api/v1/restaurantes/{codigo}/cardapio")) {
+            assertNull(operacao(op.split(" ")[0], op.split(" ")[1]).get("security"), "público com exigência: " + op);
+        }
+    }
+
+    /** Códigos de resposta exatos: o que falta ou sobra aqui é contrato errado (O19: erros de regra só onde ocorrem). */
+    @Test
+    void deveDeclararOsCodigosDeRespostaSoOndeOcorremEmClientesERestaurantes() {
+        Map<String, String> esperado = new java.util.LinkedHashMap<>();
+        esperado.put("post /api/v1/clientes", "201 400 409");
+        esperado.put("get /api/v1/clientes/me", "200 401 403");
+        esperado.put("put /api/v1/clientes/me", "200 400 401 403");
+        esperado.put("post /api/v1/restaurantes", "201 400 409");
+        esperado.put("get /api/v1/restaurantes", "200 400 404");
+        esperado.put("get /api/v1/restaurantes/{codigo}/cardapio", "200 404");
+        esperado.put("get /api/v1/restaurantes/me", "200 401 403");
+        esperado.put("patch /api/v1/restaurantes/me/abertura", "200 400 401 403 422");
+        esperado.put("post /api/v1/restaurantes/me/categorias", "201 400 401 403 409");
+        esperado.put("get /api/v1/restaurantes/me/categorias", "200 401 403");
+        esperado.put("put /api/v1/restaurantes/me/categorias/{codigo}", "200 400 401 403 404 409");
+        esperado.put("delete /api/v1/restaurantes/me/categorias/{codigo}", "204 401 403 404 422");
+        esperado.put("post /api/v1/restaurantes/me/produtos", "201 400 401 403 404 409");
+        esperado.put("get /api/v1/restaurantes/me/produtos", "200 400 401 403 404");
+        esperado.put("put /api/v1/restaurantes/me/produtos/{codigo}", "200 400 401 403 404 409");
+        esperado.put("delete /api/v1/restaurantes/me/produtos/{codigo}", "204 401 403 404");
+
+        List<String> divergencias = new java.util.ArrayList<>();
+        esperado.forEach((op, codigos) -> {
+            String metodo = op.split(" ")[0];
+            String caminho = op.split(" ")[1];
+            var declarados = mapa(operacao(metodo, caminho).get("responses")).keySet().stream().sorted().toList();
+            if (!List.of(codigos.split(" ")).equals(declarados)) {
+                divergencias.add(op.toUpperCase() + ": esperado " + codigos + ", declarado " + String.join(" ", declarados));
+            }
+        });
+        assertTrue(divergencias.isEmpty(), "Códigos de resposta divergentes:\n - " + String.join("\n - ", divergencias));
+    }
+
+    @Test
+    void deveDocumentarOCadastroDeClienteComCorpoEmplo409ComProblemDetails() {
+        var criado = resposta("post", "/api/v1/clientes", "201");
+        assertEquals("#/components/schemas/ClienteResponse", refDe(criado, "application/json"));
+        assertNotNull(mapa(criado.get("headers")).get("Location"));
+        assertEquals("#/components/schemas/ProblemDetails", refDe(resposta("post", "/api/v1/clientes", "409"), PROBLEM_JSON));
+        assertEquals("#/components/schemas/CadastrarClienteRequest", (String) mapa(mapa(mapa(
+                operacao("post", "/api/v1/clientes").get("requestBody")).get("content")).get("application/json")).values().stream()
+                .map(o -> mapa(o).get("$ref")).findFirst().orElseThrow());
+    }
+
+    @Test
+    void deveTrazerExemplosFicticiosNosCadastros() {
+        var schemas = mapa(mapa(doc().get("components")).get("schemas"));
+        var cliente = mapa(mapa(schemas.get("CadastrarClienteRequest")).get("properties"));
+        assertEquals(List.of("529.982.247-25"), mapa(cliente.get("cpf")).get("examples"));
+        assertEquals(List.of("maria.silva@exemplo.com"), mapa(cliente.get("email")).get("examples"));
+        var restaurante = mapa(mapa(schemas.get("CadastrarRestauranteRequest")).get("properties"));
+        assertEquals(List.of("11.222.333/0001-81"), mapa(restaurante.get("cnpj")).get("examples"));
+        assertEquals(List.of("joao.pereira@exemplo.com"), mapa(restaurante.get("email")).get("examples"));
+        var endereco = mapa(mapa(schemas.get("EnderecoRequest")).get("properties"));
+        assertEquals(List.of("01001-000"), mapa(endereco.get("cep")).get("examples"));
     }
 
     @Test

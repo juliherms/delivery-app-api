@@ -38,7 +38,7 @@ Fora desta fatia: geração de SDK ou cliente, publicação em portal, versionam
 **Erros padrão por filtro único (`OASFilter`)**, pela estrutura do endpoint, sem repetir anotação:
 - `400` quando há corpo, ou parâmetro de query com restrição (ex.: `page >= 0`);
 - `401` e `403` quando o endpoint é protegido;
-- `404` quando há parâmetro de caminho, ou parâmetro de query de enum (valor inválido resulta em `404` neste framework).
+- `404` quando há parâmetro de caminho, ou parâmetro de query que não é texto puro (inteiro, UUID, enum...): neste framework, um valor que não converte (ex.: `page=abc`, `categoria=xyz`, `status=XYZ`) resulta em `404`, não em `400`.
 
 `400` e `404` com o schema `ProblemDetails` e o tipo `application/problem+json`. **Correção descoberta no T1:** o `401` (sem token ou token inválido) e o `403` (papel errado) vêm da camada de segurança do Quarkus e a API os devolve **sem corpo e sem content-type**; o contrato os documenta sem corpo (um contrato que prometesse Problem Details mentiria), e o teste compara contrato e resposta real. O `401` do login e da MFA é de negócio e tem Problem Details. Se um dia a API passar a devolver Problem Details também no `401`/`403`, é uma mudança de comportamento (ticket próprio) e o filtro acompanha.
 
