@@ -23,9 +23,9 @@ import tools.jackson.databind.json.JsonMapper;
 @io.quarkus.test.junit.QuarkusTest
 class OpenApiContratoApiTest {
 
-    /** Prefixos de caminho dos domínios ainda não documentados (fatia 8, T2 a T5). */
+    /** Prefixos de caminho dos domínios ainda não documentados (fatia 8, T5). */
     private static final List<String> PENDENTES = List.of(
-            "/api/v1/restaurantes/me/pedidos", "/api/v1/entregadores", "/api/v1/entregas", "/api/v1/admin");
+            "/api/v1/admin");
 
     private static final String PROBLEM_JSON = "application/problem+json";
 
@@ -262,6 +262,85 @@ class OpenApiContratoApiTest {
         var transicao = mapa(mapa(mapa(doc().get("components")).get("schemas")).get("TransicaoResponse"));
         assertTrue(mapa(transicao.get("properties")).keySet().containsAll(
                 List.of("statusAnterior", "statusNovo", "alteradoPor", "motivo", "alteradoEm", "entregador")));
+    }
+
+    /** Restaurante, entregadores e entregas: 409 só onde há transição e 422 só onde há regra de aptidão (O19). */
+    @Test
+    void deveDeclararOsCodigosDeRespostaSoOndeOcorremEmPedidosDoRestauranteEntregadoresEEntregas() {
+        Map<String, String> esperado = new java.util.LinkedHashMap<>();
+        esperado.put("get /api/v1/restaurantes/me/pedidos", "200 400 401 403 404");
+        esperado.put("get /api/v1/restaurantes/me/pedidos/{codigo}", "200 401 403 404");
+        esperado.put("post /api/v1/restaurantes/me/pedidos/{codigo}/aceitar", "200 401 403 404 409");
+        esperado.put("post /api/v1/restaurantes/me/pedidos/{codigo}/pronto", "200 401 403 404 409");
+        esperado.put("post /api/v1/restaurantes/me/pedidos/{codigo}/recusar", "200 400 401 403 404 409");
+        esperado.put("post /api/v1/entregadores", "201 400 409");
+        esperado.put("patch /api/v1/entregadores/me/disponibilidade", "200 400 401 403 422");
+        esperado.put("get /api/v1/entregas/disponiveis", "200 400 401 403 404 422");
+        esperado.put("get /api/v1/entregas/minhas", "200 400 401 403 404");
+        esperado.put("get /api/v1/entregas/{codigo}", "200 401 403 404");
+        esperado.put("post /api/v1/entregas/{codigo}/aceitar", "200 401 403 404 409 422");
+        esperado.put("post /api/v1/entregas/{codigo}/retirar", "200 401 403 404 409");
+        esperado.put("post /api/v1/entregas/{codigo}/entregue", "200 401 403 404 409");
+        esperado.put("post /api/v1/entregas/{codigo}/desistir", "200 400 401 403 404 409");
+
+        conferirCodigos(esperado);
+    }
+
+    @Test
+    void deveExigirOPapelCertoNosPedidosDoRestauranteNasEntregasEAbrirOCadastroDeEntregador() {
+        for (String op : List.of("get /api/v1/restaurantes/me/pedidos", "get /api/v1/restaurantes/me/pedidos/{codigo}",
+                "post /api/v1/restaurantes/me/pedidos/{codigo}/aceitar", "post /api/v1/restaurantes/me/pedidos/{codigo}/pronto",
+                "post /api/v1/restaurantes/me/pedidos/{codigo}/recusar")) {
+            assertEquals(List.of(Map.of("bearerAuth", List.of("RESTAURANTE"))), operacao(op.split(" ")[0], op.split(" ")[1]).get("security"), op);
+        }
+        for (String op : List.of("patch /api/v1/entregadores/me/disponibilidade", "get /api/v1/entregas/disponiveis",
+                "get /api/v1/entregas/minhas", "get /api/v1/entregas/{codigo}", "post /api/v1/entregas/{codigo}/aceitar",
+                "post /api/v1/entregas/{codigo}/retirar", "post /api/v1/entregas/{codigo}/entregue",
+                "post /api/v1/entregas/{codigo}/desistir")) {
+            assertEquals(List.of(Map.of("bearerAuth", List.of("ENTREGADOR"))), operacao(op.split(" ")[0], op.split(" ")[1]).get("security"), op);
+        }
+        assertNull(operacao("post", "/api/v1/entregadores").get("security"), "o cadastro de entregador é público");
+    }
+
+    /** O9: a lista de disponíveis é paginada e tipada; o cliente só aparece depois do aceite. */
+    @Test
+    void deveDocumentarAListaDeEntregasDisponiveisPaginadaESemDadosDoCliente() {
+        assertEquals("#/components/schemas/PaginaEntregaDisponivelResponse",
+                refDe(resposta("get", "/api/v1/entregas/disponiveis", "200"), "application/json"));
+        var schemas = mapa(mapa(doc().get("components")).get("schemas"));
+        var pagina = mapa(mapa(schemas.get("PaginaEntregaDisponivelResponse")).get("properties"));
+        assertTrue(pagina.keySet().containsAll(List.of("content", "page", "size", "totalElements")), "propriedades: " + pagina.keySet());
+        assertEquals("#/components/schemas/EntregaDisponivelResponse", mapa(mapa(pagina.get("content")).get("items")).get("$ref"));
+
+        var disponivel = mapa(mapa(schemas.get("EntregaDisponivelResponse")).get("properties")).keySet();
+        assertTrue(disponivel.containsAll(List.of("codigo", "restaurante", "entregaBairro", "entregaCidade", "taxaEntrega", "formaPagamento")),
+                "propriedades: " + disponivel);
+        for (String proibido : List.of("cliente", "clienteNome", "telefone", "enderecoEntrega", "trocoPara", "logradouro", "cpf", "email")) {
+            assertFalse(disponivel.contains(proibido), "a lista de disponíveis expõe '" + proibido + "'");
+        }
+
+        // Depois do aceite o entregador vê o cliente (nome e telefone), nunca CPF nem e-mail.
+        var entrega = mapa(mapa(schemas.get("EntregaResponse")).get("properties")).keySet();
+        assertTrue(entrega.containsAll(List.of("cliente", "enderecoEntrega", "trocoPara")), "propriedades: " + entrega);
+        String refCliente = (String) mapa(mapa(mapa(schemas.get("EntregaResponse")).get("properties")).get("cliente")).get("$ref");
+        var cliente = mapa(mapa(schemas.get(refCliente.substring(refCliente.lastIndexOf('/') + 1))).get("properties")).keySet();
+
+        assertEquals(List.of("nome", "telefone"), cliente.stream().sorted().toList());
+    }
+
+    @Test
+    void deveTrazerExemploFicticioNoCadastroDeEntregadorEPaginarOsPedidosDoRestaurante() {
+        var schemas = mapa(mapa(doc().get("components")).get("schemas"));
+        var entregador = mapa(mapa(schemas.get("CadastrarEntregadorRequest")).get("properties"));
+        assertEquals(List.of("529.982.247-25"), mapa(entregador.get("cpf")).get("examples"));
+        assertEquals(List.of("carlos.souza@exemplo.com"), mapa(entregador.get("email")).get("examples"));
+        assertNotNull(mapa(entregador.get("veiculo")).get("examples"));
+        assertEquals("#/components/schemas/PaginaPedidoResumoResponse",
+                refDe(resposta("get", "/api/v1/restaurantes/me/pedidos", "200"), "application/json"));
+        assertEquals("#/components/schemas/PedidoResponse",
+                refDe(resposta("post", "/api/v1/restaurantes/me/pedidos/{codigo}/recusar", "200"), "application/json"));
+        assertEquals("#/components/schemas/EntregaResponse",
+                refDe(resposta("post", "/api/v1/entregas/{codigo}/aceitar", "200"), "application/json"));
     }
 
     @Test
