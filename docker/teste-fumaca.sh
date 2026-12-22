@@ -70,6 +70,33 @@ cadastrar_cliente() { # email cpf -> código HTTP
     "{\"nome\":\"Maria Teste\",\"email\":\"$1\",\"senha\":\"senhaSegura123\",\"cpf\":\"$2\",\"telefone\":\"(11) 90000-0000\",\"endereco\":{\"logradouro\":\"Rua A\",\"numero\":\"1\",\"bairro\":\"Centro\",\"cidade\":\"Sao Paulo\",\"uf\":\"SP\",\"cep\":\"01001-000\"}}"
 }
 
+MAILPIT="${MAILPIT_URL:-http://localhost:8025}"
+
+login_cliente() { # email -> "corpo|codigo_http"
+  curl -s -w '|%{http_code}' -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$1\",\"senha\":\"senhaSegura123\"}"
+}
+
+esperar_emails() { # quantidade esperada; imprime o total que o Mailpit tem (espera até 15 s)
+  local total=0
+  for _ in $(seq 1 15); do
+    total=$(curl -s "$MAILPIT/api/v1/messages" | sed -n 's/.*"total":\([0-9]*\).*/\1/p')
+    [ "${total:-0}" -ge "$1" ] && break
+    sleep 1
+  done
+  echo "${total:-0}"
+}
+
+codigo_do_ultimo_email() { # primeiro número de 6 dígitos do texto do e-mail mais recente
+  local id
+  id=$(curl -s "$MAILPIT/api/v1/messages" | sed -n 's/.*"messages":\[{"ID":"\([^"]*\)".*/\1/p')
+  [ -n "$id" ] && curl -s "$MAILPIT/api/v1/message/$id" | sed -n 's/.*"Text":"\([^"]*\)".*/\1/p' | grep -oE '[0-9]{6}' | head -1
+}
+
+desafios_no_banco() { # quantidade de linhas em desafio_mfa
+  docker compose exec -T postgres psql -U "$POSTGRES_USER" -d delivery -tAc 'select count(*) from desafio_mfa' 2> /dev/null | tr -d ' \r'
+}
+
 token_admin() {
   curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
     -d "{\"email\":\"${ADMIN_EMAIL}\",\"senha\":\"${ADMIN_SENHA_INICIAL}\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p'
@@ -91,7 +118,7 @@ assinatura() { # token chave_publica.pem
 
 # ---------------------------------------------------------------------------------------------
 secao "D1: a pilha sobe e a API responde"
-for svc in postgres api; do
+for svc in postgres mailpit api; do
   id=$(docker compose ps -q "$svc" 2>/dev/null)
   if [ -z "$id" ]; then
     falha "serviço $svc não está de pé (rode: docker compose up --build -d)"
@@ -113,6 +140,25 @@ confere "ocorrências em /q/openapi" 0 "$(curl -s "$BASE/q/openapi?format=json" 
 secao "D5: login do ADMIN (sem MFA)"
 TOKEN=$(token_admin)
 if [ -n "$TOKEN" ]; then ok "login do ADMIN devolveu token"; else falha "login do ADMIN sem token"; fi
+
+secao "D4: cliente faz login com MFA e o código chega à caixa do Mailpit"
+EMAIL_MFA="mfa$RANDOM$RANDOM@exemplo.com"; CPF_MFA=$(gerar_cpf)
+curl -s -X DELETE "$MAILPIT/api/v1/messages" > /dev/null
+confere "cadastro do cliente" 201 "$(cadastrar_cliente "$EMAIL_MFA" "$CPF_MFA")"
+LOGIN=$(login_cliente "$EMAIL_MFA")
+confere "login do cliente (primeiro passo)" 200 "${LOGIN##*|}"
+DESAFIO=$(printf '%s' "${LOGIN%|*}" | sed -n 's/.*"desafio":"\([^"]*\)".*/\1/p')
+if [ -n "$DESAFIO" ] && printf '%s' "${LOGIN%|*}" | grep -q '"expiraEm"'; then ok "resposta traz desafio e expiraEm"; else falha "resposta sem desafio/expiraEm: ${LOGIN%|*}"; fi
+confere "e-mails na caixa do Mailpit" 1 "$(esperar_emails 1)"
+CODIGO=$(codigo_do_ultimo_email)
+if printf '%s' "$CODIGO" | grep -qE '^[0-9]{6}$'; then ok "o e-mail traz um código de 6 dígitos"; else falha "código não encontrado no e-mail (obtido: '$CODIGO')"; fi
+VERIF=$(curl -s -w '|%{http_code}' -X POST "$BASE/api/v1/auth/mfa/verificar" -H 'Content-Type: application/json' \
+  -d "{\"desafio\":\"$DESAFIO\",\"codigo\":\"$CODIGO\"}")
+confere "POST /auth/mfa/verificar com o código do e-mail" 200 "${VERIF##*|}"
+if printf '%s' "${VERIF%|*}" | grep -q '"token"'; then ok "a verificação devolveu o token"; else falha "verificação sem token"; fi
+if [ -n "$CODIGO" ]; then
+  confere "ocorrências do código nos logs da api (nunca logar código de acesso)" 0 "$(docker compose logs api 2>&1 | grep -c -w "$CODIGO")"
+fi
 
 secao "D9: a chave de dev não está na imagem; só a chave do compose assina"
 IMG=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q api 2>/dev/null)" 2>/dev/null)
@@ -150,6 +196,21 @@ else
   docker compose down -v > /dev/null 2>&1
   docker compose up -d --wait > /dev/null 2>&1 || falha "a pilha não voltou depois do down -v"
   confere "mesmo cadastro depois de down -v (banco zerado)" 201 "$(cadastrar_cliente "$EMAIL" "$CPF")"
+
+  secao "MFA: com o Mailpit parado o login do cliente devolve 503 e nenhum desafio é criado"
+  EMAIL_503="mfa503$RANDOM$RANDOM@exemplo.com"; CPF_503=$(gerar_cpf)
+  confere "cadastro do cliente" 201 "$(cadastrar_cliente "$EMAIL_503" "$CPF_503")"
+  ANTES=$(desafios_no_banco)
+  docker compose stop mailpit > /dev/null 2>&1
+  confere "login com o Mailpit parado" 503 "$(login_cliente "$EMAIL_503" | sed 's/.*|//')"
+  DEPOIS=$(desafios_no_banco)
+  if printf '%s%s' "$ANTES" "$DEPOIS" | grep -qE '^[0-9]+$' && [ -n "$ANTES" ] && [ -n "$DEPOIS" ]; then
+    confere "desafios criados pelo login que falhou" 0 "$((DEPOIS - ANTES))"
+  else
+    falha "não consegui contar os desafios no banco (antes='$ANTES', depois='$DEPOIS')"
+  fi
+  docker compose start mailpit > /dev/null 2>&1
+  esperar_saudavel mailpit && ok "mailpit de volta" || falha "mailpit não voltou"
 
   secao "D8: sem as chaves o compose falha com instrução e não gera chave"
   docker compose down > /dev/null 2>&1
