@@ -28,6 +28,10 @@ public class NegocioException extends RuntimeException {
         return new NegocioException(401, "Não autenticado", detalhe);
     }
 
+    public static NegocioException servicoIndisponivel(String detalhe) {
+        return new NegocioException(503, "Serviço indisponível", detalhe);
+    }
+
     public static NegocioException muitasRequisicoes(String detalhe) {
         return new NegocioException(429, "Muitas requisições", detalhe);
     }
