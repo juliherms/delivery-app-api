@@ -25,8 +25,7 @@ class OpenApiContratoApiTest {
 
     /** Prefixos de caminho dos domínios ainda não documentados (fatia 8, T2 a T5). */
     private static final List<String> PENDENTES = List.of(
-            "/api/v1/restaurantes/me/pedidos", "/api/v1/pedidos", "/api/v1/pagamentos",
-            "/api/v1/entregadores", "/api/v1/entregas", "/api/v1/admin");
+            "/api/v1/restaurantes/me/pedidos", "/api/v1/entregadores", "/api/v1/entregas", "/api/v1/admin");
 
     private static final String PROBLEM_JSON = "application/problem+json";
 
@@ -149,6 +148,11 @@ class OpenApiContratoApiTest {
         esperado.put("put /api/v1/restaurantes/me/produtos/{codigo}", "200 400 401 403 404 409");
         esperado.put("delete /api/v1/restaurantes/me/produtos/{codigo}", "204 401 403 404");
 
+        conferirCodigos(esperado);
+    }
+
+    /** Compara, operação a operação, os códigos de resposta declarados com os esperados, acumulando as divergências. */
+    private static void conferirCodigos(Map<String, String> esperado) {
         List<String> divergencias = new java.util.ArrayList<>();
         esperado.forEach((op, codigos) -> {
             String metodo = op.split(" ")[0];
@@ -159,6 +163,105 @@ class OpenApiContratoApiTest {
             }
         });
         assertTrue(divergencias.isEmpty(), "Códigos de resposta divergentes:\n - " + String.join("\n - ", divergencias));
+    }
+
+    /** Pedidos do cliente: 409 só onde há transição (cancelar) e 422 só na criação (O19). */
+    @Test
+    void deveDeclararOsCodigosDeRespostaSoOndeOcorremEmPedidosEPagamento() {
+        Map<String, String> esperado = new java.util.LinkedHashMap<>();
+        esperado.put("post /api/v1/pedidos", "201 400 401 403 404 422");
+        esperado.put("get /api/v1/pedidos", "200 400 401 403 404");
+        esperado.put("get /api/v1/pedidos/{codigo}", "200 401 403 404");
+        esperado.put("get /api/v1/pedidos/{codigo}/status", "200 401 403 404");
+        esperado.put("post /api/v1/pedidos/{codigo}/cancelar", "200 400 401 403 404 409");
+        esperado.put("get /api/v1/pedidos/{codigo}/acompanhamento", "200 401 403 404");
+        esperado.put("post /api/v1/pagamentos/{codigo}/simular-confirmacao", "200 401 403 404 409");
+
+        conferirCodigos(esperado);
+    }
+
+    @Test
+    void deveExigirOPapelCertoNosPedidosEPresentarASimulacaoNoPerfilDeTeste() {
+        for (String op : List.of("post /api/v1/pedidos", "get /api/v1/pedidos", "get /api/v1/pedidos/{codigo}",
+                "get /api/v1/pedidos/{codigo}/status", "post /api/v1/pedidos/{codigo}/cancelar",
+                "get /api/v1/pedidos/{codigo}/acompanhamento")) {
+            assertEquals(List.of(Map.of("bearerAuth", List.of("CLIENTE"))), operacao(op.split(" ")[0], op.split(" ")[1]).get("security"), op);
+        }
+        // O12: a rota de simulação existe nos perfis dev e test (e é o único caso de dois papéis).
+        var simular = operacao("post", "/api/v1/pagamentos/{codigo}/simular-confirmacao");
+        assertEquals(List.of(Map.of("bearerAuth", List.of("CLIENTE", "ADMIN"))), simular.get("security"));
+        assertTrue(((String) simular.get("description")).contains("dev"), "a descrição deve avisar que só existe em dev e test");
+    }
+
+    @SuppressWarnings("unchecked")
+    @Test
+    void deveTrazerExemplosDePedidoEmDinheiroPixECartao() {
+        var corpo = mapa(mapa(mapa(operacao("post", "/api/v1/pedidos").get("requestBody")).get("content")).get("application/json"));
+        var exemplos = mapa(corpo.get("examples"));
+        assertEquals(List.of("cartao", "dinheiro", "pix"), exemplos.keySet().stream().sorted().toList());
+
+        var dinheiro = mapa(mapa(exemplos.get("dinheiro")).get("value"));
+        assertEquals("DINHEIRO", dinheiro.get("formaPagamento"));
+        assertNotNull(dinheiro.get("trocoPara"));
+        var pix = mapa(mapa(exemplos.get("pix")).get("value"));
+        assertEquals("PIX", pix.get("formaPagamento"));
+        assertNull(pix.get("trocoPara"));
+        assertNull(pix.get("cartao"));
+        var cartao = mapa(mapa(mapa(exemplos.get("cartao")).get("value")).get("cartao"));
+        assertEquals("4111111111111111", cartao.get("numero"));
+        assertFalse(((String) cartao.get("numero")).endsWith("0000"), "o cartão de exemplo não pode ser o que a simulação recusa");
+        // O exemplo de PIX/cartão usa itens (preço nunca vem do cliente).
+        ((List<Map<String, Object>>) pix.get("itens")).forEach(i -> assertNull(i.get("preco")));
+    }
+
+    @Test
+    void deveTrazerExemplosFicticiosNosDtosDePedido() {
+        var schemas = mapa(mapa(doc().get("components")).get("schemas"));
+        var cartao = mapa(mapa(schemas.get("CartaoRequest")).get("properties"));
+        assertEquals(List.of("4111111111111111"), mapa(cartao.get("numero")).get("examples"));
+        assertFalse(((String) ((List<?>) mapa(cartao.get("numero")).get("examples")).get(0)).endsWith("0000"));
+        assertNotNull(mapa(cartao.get("cvv")).get("examples"));
+        var criar = mapa(mapa(schemas.get("CriarPedidoRequest")).get("properties"));
+        assertEquals(List.of("PIX"), mapa(criar.get("formaPagamento")).get("examples"));
+        var pedido = mapa(mapa(schemas.get("PedidoResponse")).get("properties"));
+        for (String campo : List.of("codigo", "status", "formaPagamento", "subtotal", "taxaEntrega", "total", "criadoEm")) {
+            assertNotNull(mapa(pedido.get(campo)).get("examples"), "PedidoResponse." + campo + " sem exemplo");
+        }
+        var pagamento = mapa(mapa(schemas.get("PagamentoResponse")).get("properties"));
+        assertEquals(List.of("1111"), mapa(pagamento.get("ultimos4Digitos")).get("examples"));
+        var evento = mapa(mapa(schemas.get("TransicaoResponse")).get("properties"));
+        for (String campo : List.of("statusAnterior", "statusNovo", "alteradoPor", "motivo", "alteradoEm", "entregador")) {
+            assertNotNull(mapa(evento.get(campo)).get("description"), "TransicaoResponse." + campo + " sem descrição");
+        }
+    }
+
+    @Test
+    void deveDocumentarOPedidoSemExporNumeroNemCvvDoCartaoNasRespostas() {
+        var schemas = mapa(mapa(doc().get("components")).get("schemas"));
+        // O cartão entra só na requisição; na resposta aparecem os 4 últimos dígitos e a bandeira.
+        assertTrue(mapa(mapa(schemas.get("CartaoRequest")).get("properties")).keySet().containsAll(List.of("numero", "cvv")));
+        var pagamento = mapa(mapa(schemas.get("PagamentoResponse")).get("properties")).keySet();
+        assertTrue(pagamento.containsAll(List.of("ultimos4Digitos", "bandeira")), "propriedades: " + pagamento);
+        assertFalse(pagamento.contains("numero") || pagamento.contains("cvv"));
+        assertEquals("#/components/schemas/PedidoResponse", refDe(resposta("post", "/api/v1/pedidos", "201"), "application/json"));
+    }
+
+    @Test
+    void deveDocumentarOAcompanhamentoPorSseComOsEventosEOFechamentoDoStream() {
+        var ok = resposta("get", "/api/v1/pedidos/{codigo}/acompanhamento", "200");
+        var conteudo = mapa(ok.get("content"));
+        assertEquals(List.of("text/event-stream"), List.copyOf(conteudo.keySet()));
+        String descricao = (String) ok.get("description");
+        for (String termo : List.of("status", "ENTREGUE", "CANCELADO", "keep-alive", "Bearer")) {
+            assertTrue(descricao.contains(termo), "a descrição do SSE deve citar '" + termo + "': " + descricao);
+        }
+        @SuppressWarnings("unchecked")
+        var eventos = ((List<Map<String, Object>>) mapa(mapa(conteudo.get("text/event-stream")).get("schema")).get("oneOf")).stream()
+                .map(o -> (String) o.get("$ref")).toList();
+        assertEquals(List.of("#/components/schemas/EstadoAtualResponse", "#/components/schemas/TransicaoResponse"), eventos);
+        var transicao = mapa(mapa(mapa(doc().get("components")).get("schemas")).get("TransicaoResponse"));
+        assertTrue(mapa(transicao.get("properties")).keySet().containsAll(
+                List.of("statusAnterior", "statusNovo", "alteradoPor", "motivo", "alteradoEm", "entregador")));
     }
 
     @Test

@@ -1,5 +1,10 @@
 package br.com.juliherms.pedido.api;
 
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.eclipse.microprofile.openapi.annotations.media.Content;
+import org.eclipse.microprofile.openapi.annotations.media.Schema;
+import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
+import org.eclipse.microprofile.openapi.annotations.tags.Tag;
 import br.com.juliherms.pedido.application.PedidoService;
 import io.quarkus.arc.profile.IfBuildProfile;
 import jakarta.annotation.security.RolesAllowed;
@@ -21,6 +26,7 @@ import org.eclipse.microprofile.jwt.JsonWebToken;
 @Path("/pagamentos")
 @Produces(MediaType.APPLICATION_JSON)
 @RolesAllowed({"CLIENTE", "ADMIN"})
+@Tag(name = "Pagamentos", description = "Pagamento simulado (PIX e cartão não passam por gateway real).")
 public class PagamentoSimulacaoResource {
 
     private final PedidoService service;
@@ -33,6 +39,15 @@ public class PagamentoSimulacaoResource {
 
     @POST
     @Path("/{codigo}/simular-confirmacao")
+    @Operation(summary = "Confirma na hora um PIX pendente (só em dev e test)",
+            description = "Aprova o PIX sem esperar o job de aprovação automática, e o pedido passa a CONFIRMADO. A rota só "
+                    + "existe nos perfis dev e test: nos demais responde 404. Pode chamar o cliente dono do pedido ou o ADMIN. "
+                    + "O parâmetro de caminho é o codigo do pagamento (campo pagamento.codigo do pedido).")
+    @APIResponse(responseCode = "200", description = "Pedido com o pagamento aprovado.",
+            content = @Content(schema = @Schema(implementation = PedidoResponse.class)))
+    @APIResponse(responseCode = "404", description = "Pagamento inexistente ou de outro cliente (e, fora de dev e test, "
+            + "a própria rota).")
+    @APIResponse(responseCode = "409", description = "O pagamento não é um PIX pendente, ou foi alterado por outra operação.")
     public PedidoResponse simularConfirmacao(@PathParam("codigo") UUID codigo, @Context SecurityContext seguranca) {
         return service.simularConfirmacaoPix(UUID.fromString(jwt.getSubject()), seguranca.isUserInRole("ADMIN"), codigo);
     }
