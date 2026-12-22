@@ -1,0 +1,8 @@
+# Contexto de build do Dockerfile da raiz (fatia 9): só o que o Maven precisa.
+# O .dockerignore da raiz continua servindo ao src/main/docker/Dockerfile.jvm (que usa target/quarkus-app).
+*
+!pom.xml
+!src
+src/test
+# Nenhuma chave entra na imagem (nem a de dev de src/main/resources, que está no .gitignore).
+**/*.pem

@@ -1,0 +1,3 @@
+# Scripts de shell e Dockerfile precisam de LF mesmo no Windows (CRLF quebra o bash do contêiner)
+*.sh text eol=lf
+Dockerfile text eol=lf

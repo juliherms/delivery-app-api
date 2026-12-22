@@ -101,3 +101,8 @@ src/main/resources/publicKey.pem
 
 # Chaves JWT usadas somente nos testes (nao sao segredos): versionadas para o clone novo rodar os testes
 !src/test/resources/jwt-test-*.pem
+
+# Chaves JWT do docker compose local (geradas por docker/gerar-chaves.sh)
+docker/chaves/
+docker/chaves.bak/
+docker/ambiente.env
