@@ -5,12 +5,14 @@
 FROM maven:3.9-eclipse-temurin-21 AS build
 # Perfil de empacotamento: "prod" por padrão. A decisão de incluir rotas e extensões só de dev/test é tomada nesta etapa.
 ARG QUARKUS_PERFIL=prod
+# "true" só na imagem do api-dev: inclui o Swagger UI no jar (em produção ele não existe).
+ARG SWAGGER_UI_INCLUIDO=false
 WORKDIR /build
 COPY pom.xml .
 COPY src ./src
 # O cache do Maven fica fora das camadas: o segundo build não baixa tudo de novo.
 RUN --mount=type=cache,target=/root/.m2 \
-    mvn -B -q package -Dmaven.test.skip=true -Dquarkus.profile=${QUARKUS_PERFIL}
+    mvn -B -q package -Dmaven.test.skip=true -Dquarkus.profile=${QUARKUS_PERFIL} -Dquarkus.swagger-ui.always-include=${SWAGGER_UI_INCLUIDO}
 
 FROM eclipse-temurin:21-jre
 RUN groupadd --system app && useradd --system --gid app app

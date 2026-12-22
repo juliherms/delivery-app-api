@@ -4,14 +4,20 @@
 # Uso (na raiz do projeto, com a pilha de pé: docker compose up --build -d):
 #   bash docker/teste-fumaca.sh            # tudo, inclusive reiniciar a pilha (D7, D8, D10)
 #   bash docker/teste-fumaca.sh --rapido   # só os checks que não reiniciam a pilha
+#   bash docker/teste-fumaca.sh --dev      # inclui o api-dev (perfil dev); suba antes com: docker compose --profile dev up --build -d
 #
 # Termina com código 0 só se nada falhou. Check que não pôde rodar aparece como [PULOU] e não conta como ok.
 set -u
 cd "$(dirname "$0")/.."
 
 BASE="${BASE_API:-http://localhost:8080}"
-RAPIDO=0
-[ "${1:-}" = "--rapido" ] && RAPIDO=1
+BASE_DEV="${BASE_API_DEV:-http://localhost:8081}"
+RAPIDO=0; DEV=0
+for arg in "$@"; do
+  case "$arg" in --rapido) RAPIDO=1 ;; --dev) DEV=1 ;; esac
+done
+# Com --dev o compose inclui o perfil dev em todos os comandos do script (ps, down, up, logs).
+[ "$DEV" -eq 1 ] && export COMPOSE_PROFILES=dev
 
 OK=0; FALHAS=0; PULOS=0
 ok()    { echo "  [ok]     $*"; OK=$((OK + 1)); }
@@ -66,14 +72,14 @@ gerar_cpf() { # CPF válido aleatório, só dígitos
 }
 
 cadastrar_cliente() { # email cpf -> código HTTP
-  http -X POST "$BASE/api/v1/clientes" -H 'Content-Type: application/json' -d \
+  http -X POST "${3:-$BASE}/api/v1/clientes" -H 'Content-Type: application/json' -d \
     "{\"nome\":\"Maria Teste\",\"email\":\"$1\",\"senha\":\"senhaSegura123\",\"cpf\":\"$2\",\"telefone\":\"(11) 90000-0000\",\"endereco\":{\"logradouro\":\"Rua A\",\"numero\":\"1\",\"bairro\":\"Centro\",\"cidade\":\"Sao Paulo\",\"uf\":\"SP\",\"cep\":\"01001-000\"}}"
 }
 
 MAILPIT="${MAILPIT_URL:-http://localhost:8025}"
 
 login_cliente() { # email -> "corpo|codigo_http"
-  curl -s -w '|%{http_code}' -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+  curl -s -w '|%{http_code}' -X POST "${2:-$BASE}/api/v1/auth/login" -H 'Content-Type: application/json' \
     -d "{\"email\":\"$1\",\"senha\":\"senhaSegura123\"}"
 }
 
@@ -118,7 +124,8 @@ assinatura() { # token chave_publica.pem
 
 # ---------------------------------------------------------------------------------------------
 secao "D1: a pilha sobe e a API responde"
-for svc in postgres mailpit api; do
+SERVICOS="postgres mailpit api"; [ "$DEV" -eq 1 ] && SERVICOS="$SERVICOS api-dev"
+for svc in $SERVICOS; do
   id=$(docker compose ps -q "$svc" 2>/dev/null)
   if [ -z "$id" ]; then
     falha "serviço $svc não está de pé (rode: docker compose up --build -d)"
@@ -141,25 +148,42 @@ secao "D5: login do ADMIN (sem MFA)"
 TOKEN=$(token_admin)
 if [ -n "$TOKEN" ]; then ok "login do ADMIN devolveu token"; else falha "login do ADMIN sem token"; fi
 
-secao "D4: cliente faz login com MFA e o código chega à caixa do Mailpit"
-EMAIL_MFA="mfa$RANDOM$RANDOM@exemplo.com"; CPF_MFA=$(gerar_cpf)
-curl -s -X DELETE "$MAILPIT/api/v1/messages" > /dev/null
-confere "cadastro do cliente" 201 "$(cadastrar_cliente "$EMAIL_MFA" "$CPF_MFA")"
-LOGIN=$(login_cliente "$EMAIL_MFA")
-confere "login do cliente (primeiro passo)" 200 "${LOGIN##*|}"
-DESAFIO=$(printf '%s' "${LOGIN%|*}" | sed -n 's/.*"desafio":"\([^"]*\)".*/\1/p')
-if [ -n "$DESAFIO" ] && printf '%s' "${LOGIN%|*}" | grep -q '"expiraEm"'; then ok "resposta traz desafio e expiraEm"; else falha "resposta sem desafio/expiraEm: ${LOGIN%|*}"; fi
-confere "e-mails na caixa do Mailpit" 1 "$(esperar_emails 1)"
-CODIGO=$(codigo_do_ultimo_email)
-if printf '%s' "$CODIGO" | grep -qE '^[0-9]{6}$'; then ok "o e-mail traz um código de 6 dígitos"; else falha "código não encontrado no e-mail (obtido: '$CODIGO')"; fi
-VERIF=$(curl -s -w '|%{http_code}' -X POST "$BASE/api/v1/auth/mfa/verificar" -H 'Content-Type: application/json' \
-  -d "{\"desafio\":\"$DESAFIO\",\"codigo\":\"$CODIGO\"}")
-confere "POST /auth/mfa/verificar com o código do e-mail" 200 "${VERIF##*|}"
-if printf '%s' "${VERIF%|*}" | grep -q '"token"'; then ok "a verificação devolveu o token"; else falha "verificação sem token"; fi
-if [ -n "$CODIGO" ]; then
-  confere "ocorrências do código nos logs da api (nunca logar código de acesso)" 0 "$(docker compose logs api 2>&1 | grep -c -w "$CODIGO")"
-fi
+# Fluxo da MFA de ponta a ponta numa API: cadastro, login, e-mail no Mailpit, verificação e código fora dos logs.
+fluxo_mfa() { # base_url servico_do_compose
+  local base="$1" svc="$2" email cpf login desafio codigo verif
+  email="mfa$RANDOM$RANDOM@exemplo.com"; cpf=$(gerar_cpf)
+  curl -s -X DELETE "$MAILPIT/api/v1/messages" > /dev/null
+  confere "[$svc] cadastro do cliente" 201 "$(cadastrar_cliente "$email" "$cpf" "$base")"
+  login=$(login_cliente "$email" "$base")
+  confere "[$svc] login do cliente (primeiro passo)" 200 "${login##*|}"
+  desafio=$(printf '%s' "${login%|*}" | sed -n 's/.*"desafio":"\([^"]*\)".*/\1/p')
+  if [ -n "$desafio" ] && printf '%s' "${login%|*}" | grep -q '"expiraEm"'; then ok "[$svc] resposta traz desafio e expiraEm"; else falha "[$svc] resposta sem desafio/expiraEm: ${login%|*}"; fi
+  confere "[$svc] e-mails na caixa do Mailpit" 1 "$(esperar_emails 1)"
+  codigo=$(codigo_do_ultimo_email)
+  if printf '%s' "$codigo" | grep -qE '^[0-9]{6}$'; then ok "[$svc] o e-mail traz um código de 6 dígitos"; else falha "[$svc] código não encontrado no e-mail (obtido: '$codigo')"; fi
+  verif=$(curl -s -w '|%{http_code}' -X POST "$base/api/v1/auth/mfa/verificar" -H 'Content-Type: application/json' \
+    -d "{\"desafio\":\"$desafio\",\"codigo\":\"$codigo\"}")
+  confere "[$svc] POST /auth/mfa/verificar com o código do e-mail" 200 "${verif##*|}"
+  if printf '%s' "${verif%|*}" | grep -q '"token"'; then ok "[$svc] a verificação devolveu o token"; else falha "[$svc] verificação sem token"; fi
+  if [ -n "$codigo" ]; then
+    confere "[$svc] ocorrências do código nos logs (nunca logar código de acesso)" 0 "$(docker compose logs "$svc" 2>&1 | grep -c -w "$codigo")"
+  fi
+}
 
+secao "D4: cliente faz login com MFA e o código chega à caixa do Mailpit"
+fluxo_mfa "$BASE" api
+
+if [ "$DEV" -eq 1 ]; then
+  secao "D6: api-dev (perfil dev) com Swagger UI, simulação do PIX e e-mail no Mailpit"
+  confere "GET /q/swagger-ui/ na api-dev" 200 "$(http "$BASE_DEV/q/swagger-ui/")"
+  confere "simular-confirmacao no contrato da api-dev" 1 "$(curl -s "$BASE_DEV/q/openapi?format=json" | grep -c 'simular-confirmacao')"
+  confere "POST simular-confirmacao sem token (a rota existe)" 401 \
+    "$(http -X POST "$BASE_DEV/api/v1/pagamentos/3f2b8c1e-5a4d-4e8b-9c3a-1d2e3f4a5b6c/simular-confirmacao")"
+  fluxo_mfa "$BASE_DEV" api-dev
+else
+  secao "Sem o perfil dev o api-dev não existe"
+  confere "contêineres do api-dev" 0 "$(docker ps -aq --filter label=com.docker.compose.project=delivery --filter label=com.docker.compose.service=api-dev | wc -l | tr -d ' ')"
+fi
 secao "D9: a chave de dev não está na imagem; só a chave do compose assina"
 IMG=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q api 2>/dev/null)" 2>/dev/null)
 if [ -z "$IMG" ]; then
