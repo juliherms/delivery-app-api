@@ -1,0 +1,65 @@
+# Execução local da API (fatia 9). Uso:
+#   bash docker/gerar-chaves.sh                                   # uma vez: par de chaves JWT só do compose
+#   cp docker/ambiente.env.example docker/ambiente.env            # uma vez: variáveis de teste
+#   docker compose up --build                                     # PostgreSQL e API (perfil prod) em http://localhost:8080
+name: delivery
+
+services:
+  # Falha cedo, com instrução, quando o par de chaves não foi gerado (o compose não gera chave em silêncio).
+  verificar-chaves:
+    image: busybox:1.37
+    volumes:
+      - ./docker/chaves:/chaves:ro
+    command:
+      - sh
+      - -c
+      - >-
+        test -s /chaves/privateKey.pem && test -s /chaves/publicKey.pem
+        || { echo 'ERRO: faltam as chaves JWT do compose. Rode: bash docker/gerar-chaves.sh'; exit 1; }
+    restart: "no"
+
+  postgres:
+    image: postgres:16
+    # POSTGRES_USER e POSTGRES_PASSWORD vêm do arquivo de ambiente.
+    env_file:
+      - docker/ambiente.env
+    environment:
+      POSTGRES_DB: delivery
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: delivery-app-api:local
+    depends_on:
+      verificar-chaves:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8080:8080"
+    # QUARKUS_DATASOURCE_*, MFA_SEGREDO, ADMIN_EMAIL e ADMIN_SENHA_INICIAL vêm do arquivo de ambiente.
+    # MFA_SEGREDO vazio é permitido de propósito: quem recusa a falta do segredo é a própria aplicação.
+    env_file:
+      - docker/ambiente.env
+    environment:
+      MP_JWT_VERIFY_PUBLICKEY_LOCATION: file:/chaves/publicKey.pem
+      SMALLRYE_JWT_SIGN_KEY_LOCATION: file:/chaves/privateKey.pem
+    volumes:
+      - ./docker/chaves:/chaves:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -o /dev/null http://localhost:8080/q/openapi || wget -q -O /dev/null http://localhost:8080/q/openapi"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+volumes:
+  pgdata:

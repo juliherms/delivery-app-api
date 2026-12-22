@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# Teste de fumaça do docker compose local (fatia 9). Confere a API de produção no compose.
+#
+# Uso (na raiz do projeto, com a pilha de pé: docker compose up --build -d):
+#   bash docker/teste-fumaca.sh            # tudo, inclusive reiniciar a pilha (D7, D8, D10)
+#   bash docker/teste-fumaca.sh --rapido   # só os checks que não reiniciam a pilha
+#
+# Termina com código 0 só se nada falhou. Check que não pôde rodar aparece como [PULOU] e não conta como ok.
+set -u
+cd "$(dirname "$0")/.."
+
+BASE="${BASE_API:-http://localhost:8080}"
+RAPIDO=0
+[ "${1:-}" = "--rapido" ] && RAPIDO=1
+
+OK=0; FALHAS=0; PULOS=0
+ok()    { echo "  [ok]     $*"; OK=$((OK + 1)); }
+falha() { echo "  [FALHA]  $*"; FALHAS=$((FALHAS + 1)); }
+pulou() { echo "  [PULOU]  $*"; PULOS=$((PULOS + 1)); }
+secao() { echo; echo "== $*"; }
+confere() { # descricao esperado obtido
+  if [ "$2" = "$3" ]; then ok "$1 ($3)"; else falha "$1: esperado '$2', obtido '$3'"; fi
+}
+http() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
+if [ ! -f docker/ambiente.env ]; then
+  echo "Falta o arquivo docker/ambiente.env. Rode: cp docker/ambiente.env.example docker/ambiente.env"
+  exit 2
+fi
+set -a; source <(tr -d '\r' < docker/ambiente.env); set +a
+
+# Se o script for interrompido no meio do D8, devolve as chaves ao lugar.
+restaurar_chaves() {
+  if [ -d docker/chaves.bak ]; then
+    rmdir docker/chaves 2>/dev/null
+    [ -d docker/chaves ] || mv docker/chaves.bak docker/chaves
+  fi
+}
+trap restaurar_chaves EXIT
+
+esperar_saudavel() { # servico; até 3 minutos
+  local id st
+  for _ in $(seq 1 90); do
+    id=$(docker compose ps -q "$1" 2>/dev/null)
+    if [ -n "$id" ]; then
+      st=$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id" 2>/dev/null)
+      [ "$st" = "healthy" ] && return 0
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+gerar_cpf() { # CPF válido aleatório, só dígitos
+  local n i s d1 d2
+  while :; do
+    n=(); for i in 0 1 2 3 4 5 6 7 8; do n[$i]=$((RANDOM % 10)); done
+    [ "${n[0]}" != "${n[1]}" ] && break
+  done
+  s=0; for i in 0 1 2 3 4 5 6 7 8; do s=$((s + n[i] * (10 - i))); done
+  d1=$(((s * 10) % 11)); [ "$d1" -ge 10 ] && d1=0
+  s=0; for i in 0 1 2 3 4 5 6 7 8; do s=$((s + n[i] * (11 - i))); done
+  s=$((s + d1 * 2))
+  d2=$(((s * 10) % 11)); [ "$d2" -ge 10 ] && d2=0
+  echo "${n[0]}${n[1]}${n[2]}${n[3]}${n[4]}${n[5]}${n[6]}${n[7]}${n[8]}${d1}${d2}"
+}
+
+cadastrar_cliente() { # email cpf -> código HTTP
+  http -X POST "$BASE/api/v1/clientes" -H 'Content-Type: application/json' -d \
+    "{\"nome\":\"Maria Teste\",\"email\":\"$1\",\"senha\":\"senhaSegura123\",\"cpf\":\"$2\",\"telefone\":\"(11) 90000-0000\",\"endereco\":{\"logradouro\":\"Rua A\",\"numero\":\"1\",\"bairro\":\"Centro\",\"cidade\":\"Sao Paulo\",\"uf\":\"SP\",\"cep\":\"01001-000\"}}"
+}
+
+token_admin() {
+  curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"${ADMIN_EMAIL}\",\"senha\":\"${ADMIN_SENHA_INICIAL}\"}" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p'
+}
+
+# Verifica a assinatura RS256 de um JWT com uma chave pública PEM. Imprime "ok" ou "invalida".
+assinatura() { # token chave_publica.pem
+  local h p s sig tmp r
+  IFS=. read -r h p s <<< "$1"
+  sig=$(printf '%s' "$s" | tr '_-' '/+')
+  while [ $((${#sig} % 4)) -ne 0 ]; do sig="$sig="; done
+  tmp=$(mktemp -d)
+  printf '%s' "$sig" | base64 -d > "$tmp/sig.bin"
+  printf '%s' "$h.$p" > "$tmp/dados.txt"
+  r=$(openssl dgst -sha256 -verify "$2" -signature "$tmp/sig.bin" "$tmp/dados.txt" 2>&1)
+  rm -rf "$tmp"
+  case "$r" in *"Verified OK"*) echo ok ;; *) echo invalida ;; esac
+}
+
+# ---------------------------------------------------------------------------------------------
+secao "D1: a pilha sobe e a API responde"
+for svc in postgres api; do
+  id=$(docker compose ps -q "$svc" 2>/dev/null)
+  if [ -z "$id" ]; then
+    falha "serviço $svc não está de pé (rode: docker compose up --build -d)"
+  else
+    confere "serviço $svc saudável" "healthy" "$(docker inspect -f '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$id")"
+  fi
+done
+confere "GET /q/openapi" 200 "$(http "$BASE/q/openapi")"
+
+secao "D2: sem Swagger UI e sem a simulação do PIX em produção"
+confere "GET /q/swagger-ui" 404 "$(http "$BASE/q/swagger-ui")"
+confere "GET /q/swagger-ui/" 404 "$(http "$BASE/q/swagger-ui/")"
+confere "POST simular-confirmacao" 404 \
+  "$(http -X POST "$BASE/api/v1/pagamentos/3f2b8c1e-5a4d-4e8b-9c3a-1d2e3f4a5b6c/simular-confirmacao")"
+
+secao "D3: o contrato de produção não cita simular-confirmacao"
+confere "ocorrências em /q/openapi" 0 "$(curl -s "$BASE/q/openapi?format=json" | grep -c 'simular-confirmacao')"
+
+secao "D5: login do ADMIN (sem MFA)"
+TOKEN=$(token_admin)
+if [ -n "$TOKEN" ]; then ok "login do ADMIN devolveu token"; else falha "login do ADMIN sem token"; fi
+
+secao "D9: a chave de dev não está na imagem; só a chave do compose assina"
+IMG=$(docker inspect -f '{{.Image}}' "$(docker compose ps -q api 2>/dev/null)" 2>/dev/null)
+if [ -z "$IMG" ]; then
+  falha "imagem da api não encontrada"
+else
+  confere "arquivos *.pem em /app" 0 "$(docker run --rm --entrypoint sh "$IMG" -c 'find /app -name "*.pem" | wc -l' | tr -d ' \r')"
+  confere "chave privada em texto em /app" 0 "$(docker run --rm --entrypoint sh "$IMG" -c 'grep -rlaE "BEGIN (RSA )?PRIVATE KEY" /app 2>/dev/null | wc -l' | tr -d ' \r')"
+  confere "*.pem dentro do jar da aplicação" 0 "$(docker run --rm --entrypoint sh "$IMG" -c 'cat /app/app/*.jar | grep -c -a -E "(private|public)Key\.pem"' | tr -d ' \r')"
+fi
+if ! command -v openssl > /dev/null; then
+  pulou "assinatura do token (openssl não encontrado)"
+elif [ -z "$TOKEN" ]; then
+  falha "assinatura do token: sem token"
+else
+  confere "token assinado com a chave do compose" ok "$(assinatura "$TOKEN" docker/chaves/publicKey.pem)"
+  if [ -f src/main/resources/publicKey.pem ]; then
+    confere "token NÃO valida com a chave de dev" invalida "$(assinatura "$TOKEN" src/main/resources/publicKey.pem)"
+  else
+    pulou "chave de dev (src/main/resources/publicKey.pem) não existe neste clone"
+  fi
+fi
+
+# ---------------------------------------------------------------------------------------------
+if [ "$RAPIDO" -eq 1 ]; then
+  secao "D7, D8 e D10 ignorados (--rapido)"
+  pulou "D7 persistência, D8 chaves ausentes, D10 sem MFA_SEGREDO"
+else
+  secao "D7: os dados sobrevivem a down; down -v zera"
+  EMAIL="fumaca$RANDOM$RANDOM@exemplo.com"; CPF=$(gerar_cpf)
+  confere "cadastro novo" 201 "$(cadastrar_cliente "$EMAIL" "$CPF")"
+  docker compose down > /dev/null 2>&1
+  docker compose up -d --wait > /dev/null 2>&1 || falha "a pilha não voltou depois do down"
+  confere "mesmo cadastro depois de down/up (dado persistiu)" 409 "$(cadastrar_cliente "$EMAIL" "$CPF")"
+  docker compose down -v > /dev/null 2>&1
+  docker compose up -d --wait > /dev/null 2>&1 || falha "a pilha não voltou depois do down -v"
+  confere "mesmo cadastro depois de down -v (banco zerado)" 201 "$(cadastrar_cliente "$EMAIL" "$CPF")"
+
+  secao "D8: sem as chaves o compose falha com instrução e não gera chave"
+  docker compose down > /dev/null 2>&1
+  mv docker/chaves docker/chaves.bak
+  docker compose up -d > /dev/null 2>&1
+  RC=$?
+  LOGS=$(docker compose logs verificar-chaves 2>&1)
+  [ "$RC" -ne 0 ] && ok "docker compose up falhou (código $RC)" || falha "docker compose up deveria falhar sem as chaves"
+  case "$LOGS" in *gerar-chaves*) ok "a mensagem cita docker/gerar-chaves" ;; *) falha "mensagem sem docker/gerar-chaves: $LOGS" ;; esac
+  if [ -s docker/chaves/privateKey.pem ] || [ -s docker/chaves/publicKey.pem ]; then falha "o compose gerou chave sozinho"; else ok "nenhuma chave foi gerada em silêncio"; fi
+  docker compose down > /dev/null 2>&1
+  restaurar_chaves
+  [ -s docker/chaves/privateKey.pem ] && ok "chaves restauradas" || falha "não consegui restaurar docker/chaves"
+
+  secao "D10: sem MFA_SEGREDO a api não sobe e o log cita o segredo"
+  SAIDA=$(docker compose run --rm --no-deps -e MFA_SEGREDO= api 2>&1); RC=$?
+  [ "$RC" -ne 0 ] && ok "api falhou sem MFA_SEGREDO (código $RC)" || falha "api subiu sem MFA_SEGREDO"
+  case "$SAIDA" in *delivery.mfa.segredo*) ok "o log cita a propriedade delivery.mfa.segredo (MFA_SEGREDO)" ;; *) falha "o log não cita delivery.mfa.segredo" ;; esac
+
+  secao "Deixando a pilha de pé"
+  docker compose up -d --wait > /dev/null 2>&1 && ok "pilha de volta" || falha "a pilha não voltou ao final"
+fi
+
+echo
+echo "Resumo: $OK ok, $FALHAS falha(s), $PULOS pulado(s)"
+[ "$FALHAS" -eq 0 ] || exit 1
