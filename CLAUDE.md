@@ -52,7 +52,17 @@ API REST de delivery que:
 ./mvnw test                        # testes unitários e de integração
 ./mvnw verify                      # build completo + testes
 ./mvnw package -Dquarkus.package.jar.type=uber-jar   # gera o jar
+
+# Docker Compose local (fatia 9): API de produção + PostgreSQL + Mailpit
+bash docker/gerar-chaves.sh                          # (ou .\docker\gerar-chaves.ps1) uma vez; par JWT só do compose
+cp docker/ambiente.env.example docker/ambiente.env   # (ou Copy-Item); NÃO use .env na raiz
+docker compose up --build                            # API em :8080; Mailpit em :8025
+docker compose --profile dev up --build              # inclui a api-dev (:8081, Swagger UI)
+bash docker/teste-fumaca.sh [--rapido] [--dev]       # (ou .\docker\teste-fumaca.ps1 [-Rapido] [-Dev])
 ```
+
+- Variáveis do compose ficam em `docker/ambiente.env` (via `env_file`), nunca em `.env` na raiz: o Quarkus lê o `.env` do diretório atual e ele sequestraria `./mvnw test` e `quarkus:dev`.
+- `ADMIN_EMAIL` e `ADMIN_SENHA_INICIAL` são **obrigatórias** fora de `dev`/`test` (`delivery.admin.email` vazio impede a subida); `MFA_SEGREDO` também, no perfil `prod`.
 
 - Swagger UI: `http://localhost:8080/q/swagger-ui` (só em `dev`/`test`)
 - Contrato OpenAPI: `http://localhost:8080/q/openapi` (JSON com `?format=json`; existe em todos os perfis)
