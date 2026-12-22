@@ -1,5 +1,12 @@
 package br.com.juliherms.cliente.api;
 
+import org.eclipse.microprofile.openapi.annotations.Operation;
+import org.eclipse.microprofile.openapi.annotations.headers.Header;
+import org.eclipse.microprofile.openapi.annotations.media.Content;
+import org.eclipse.microprofile.openapi.annotations.media.Schema;
+import org.eclipse.microprofile.openapi.annotations.responses.APIResponse;
+import org.eclipse.microprofile.openapi.annotations.tags.Tag;
+import org.eclipse.microprofile.openapi.annotations.enums.SchemaType;
 import br.com.juliherms.cliente.application.ClienteService;
 import jakarta.annotation.security.PermitAll;
 import jakarta.annotation.security.RolesAllowed;
@@ -20,6 +27,7 @@ import org.eclipse.microprofile.jwt.JsonWebToken;
 @Path("/clientes")
 @Consumes(MediaType.APPLICATION_JSON)
 @Produces(MediaType.APPLICATION_JSON)
+@Tag(name = "Clientes", description = "Cadastro do cliente e seus dados. O login do cliente tem duas etapas (ver Autenticação).")
 public class ClienteResource {
 
     private final ClienteService service;
@@ -32,6 +40,12 @@ public class ClienteResource {
 
     @POST
     @PermitAll
+    @Operation(summary = "Cadastra um cliente",
+            description = "Cria o usuário (perfil CLIENTE) e o cliente, com o e-mail ainda não verificado. Não envia código "
+                    + "nem devolve token: o primeiro login, com o código de acesso da MFA, verifica o e-mail.")
+    @APIResponse(responseCode = "201", description = "Cliente criado.", headers = @Header(name = "Location", description = "Caminho do recurso criado.", schema = @Schema(type = SchemaType.STRING)),
+            content = @Content(schema = @Schema(implementation = ClienteResponse.class)))
+    @APIResponse(responseCode = "409", description = "E-mail ou CPF já cadastrado.")
     public Response cadastrar(@NotNull(message = "Corpo da requisição é obrigatório") @Valid CadastrarClienteRequest request) {
         var cliente = service.cadastrar(request);
         return Response.created(URI.create("/clientes/me")).entity(ClienteResponse.de(cliente)).build();
@@ -40,6 +54,7 @@ public class ClienteResource {
     @GET
     @Path("/me")
     @RolesAllowed("CLIENTE")
+    @Operation(summary = "Consulta os dados do cliente autenticado")
     public ClienteResponse me() {
         return ClienteResponse.de(service.buscarPorUsuario(UUID.fromString(jwt.getSubject())));
     }
@@ -47,6 +62,7 @@ public class ClienteResource {
     @PUT
     @Path("/me")
     @RolesAllowed("CLIENTE")
+    @Operation(summary = "Atualiza nome e telefone do cliente autenticado")
     public ClienteResponse atualizar(@NotNull(message = "Corpo da requisição é obrigatório") @Valid AtualizarClienteRequest request) {
         return ClienteResponse.de(service.atualizar(UUID.fromString(jwt.getSubject()), request));
     }

@@ -16,8 +16,8 @@ import org.eclipse.microprofile.openapi.models.parameters.Parameter;
  *   <li>{@code 401} e {@code 403}: o endpoint é protegido. Vêm da camada de segurança do Quarkus e a API os
  *       devolve <b>sem corpo</b>; por isso são documentados sem corpo, e o teste do contrato os compara com a
  *       resposta real;</li>
- *   <li>{@code 404} (Problem Details): há parâmetro de caminho, ou parâmetro de query de enum (valor inválido
- *       resulta em 404 neste framework).</li>
+ *   <li>{@code 404} (Problem Details): há parâmetro de caminho, ou parâmetro de query que não é texto puro
+ *       (inteiro, UUID, enum...): neste framework, um valor que não converte (ex.: {@code page=abc}) resulta em 404.</li>
  * </ul>
  * Respostas já declaradas à mão são mantidas; só se completa o corpo (Problem Details) de um 400, 404, 409, 422, 429
  * ou 503 declarado sem corpo. Os erros de regra (409, 422, 429, 503) não são criados aqui: são anotados à mão, só nos
@@ -46,7 +46,7 @@ public class ErrosPadraoOASFilter implements OASFilter {
             semCorpo(op, "401", "Não autenticado: token ausente, inválido ou expirado. Sem corpo.");
             semCorpo(op, "403", "Sem permissão: o perfil do token não pode chamar este endpoint. Sem corpo.");
         }
-        if (temParametroDeCaminho(op) || temParametroDeEnum(doc, op)) {
+        if (temParametroDeCaminho(op) || temParametroDeQueryConvertido(op)) {
             comProblema(op, "404", "Recurso não encontrado, ou identificador/valor em formato inválido.");
         }
         for (String codigo : CODIGOS_COM_PROBLEMA) {
@@ -73,21 +73,17 @@ public class ErrosPadraoOASFilter implements OASFilter {
         });
     }
 
-    private static boolean temParametroDeEnum(OpenAPI doc, Operation op) {
+    /** Query que o framework converte (número, UUID, enum, booleano...): se a conversão falha, a resposta é 404. */
+    private static boolean temParametroDeQueryConvertido(Operation op) {
         return parametros(op).stream().filter(p -> p.getIn() == Parameter.In.QUERY).anyMatch(p -> {
             Schema s = p.getSchema();
             if (s == null) {
                 return false;
             }
-            if (s.getEnumeration() != null && !s.getEnumeration().isEmpty()) {
-                return true;
-            }
-            String ref = s.getRef();
-            if (ref == null || doc.getComponents() == null || doc.getComponents().getSchemas() == null) {
-                return false;
-            }
-            Schema alvo = doc.getComponents().getSchemas().get(ref.substring(ref.lastIndexOf('/') + 1));
-            return alvo != null && alvo.getEnumeration() != null && !alvo.getEnumeration().isEmpty();
+            boolean textoPuro = s.getRef() == null && s.getFormat() == null
+                    && (s.getEnumeration() == null || s.getEnumeration().isEmpty())
+                    && (s.getType() == null || s.getType().contains(Schema.SchemaType.STRING) && s.getType().size() == 1);
+            return !textoPuro;
         });
     }
 

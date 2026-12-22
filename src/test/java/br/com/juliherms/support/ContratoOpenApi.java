@@ -21,6 +21,14 @@ public final class ContratoOpenApi {
     public static final String PREFIXO = "/api/v1";
     private static final List<String> METODOS = List.of("get", "post", "put", "patch", "delete");
     private static final Set<String> ERROS_COM_CORPO = Set.of("400", "404", "409", "422", "429", "503");
+    /** Únicos documentos e cartão que podem aparecer em exemplos: fictícios (CPF e CNPJ válidos, mas de teste). */
+    private static final Set<String> CPFS_DE_EXEMPLO = Set.of("529.982.247-25");
+    private static final Set<String> CNPJS_DE_EXEMPLO = Set.of("11.222.333/0001-81");
+    private static final Set<String> CARTOES_DE_EXEMPLO = Set.of("4111111111111111");
+    private static final java.util.regex.Pattern EMAIL = java.util.regex.Pattern.compile("[\\w.+-]+@[\\w.-]+");
+    private static final java.util.regex.Pattern CPF = java.util.regex.Pattern.compile("\\b\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}\\b|\\b\\d{11}\\b");
+    private static final java.util.regex.Pattern CNPJ = java.util.regex.Pattern.compile("\\b\\d{2}\\.\\d{3}\\.\\d{3}/\\d{4}-\\d{2}\\b|\\b\\d{14}\\b");
+    private static final java.util.regex.Pattern CARTAO = java.util.regex.Pattern.compile("\\b(?:\\d{13}|\\d{15,19})\\b");
     private static final Set<String> CAMPOS_PROIBIDOS = Set.of("senhahash", "senha", "cvv", "numerocartao", "numerocompleto");
 
     private ContratoOpenApi() {
@@ -131,9 +139,61 @@ public final class ContratoOpenApi {
                 v.add(op + ": está no documento e não existe no código");
             }
         }
+        v.addAll(exemplosComDadosReais(doc));
         v.addAll(referenciasPendentes(doc));
         v.addAll(camposProibidosNasRespostas(doc));
         return v;
+    }
+
+    /**
+     * Varredura simples dos exemplos do documento: e-mail só {@code @exemplo.com}; CPF, CNPJ e número de cartão só os
+     * de teste conhecidos (e o cartão nunca termina em {@code 0000}, que a simulação recusa).
+     */
+    @SuppressWarnings("unchecked")
+    static List<String> exemplosComDadosReais(Map<String, Object> doc) {
+        List<String> v = new ArrayList<>();
+        percorrerExemplos(doc, "", false, v);
+        return v;
+    }
+
+    private static void percorrerExemplos(Object no, String caminho, boolean emExemplo, List<String> v) {
+        if (no instanceof Map<?, ?> m) {
+            m.forEach((k, valor) -> percorrerExemplos(valor, caminho + "/" + k,
+                    emExemplo || "example".equals(k) || "examples".equals(k), v));
+        } else if (no instanceof List<?> l) {
+            for (int i = 0; i < l.size(); i++) {
+                percorrerExemplos(l.get(i), caminho + "/" + i, emExemplo, v);
+            }
+        } else if (emExemplo && no instanceof String s) {
+            conferirExemplo(s, caminho, v);
+        }
+    }
+
+    private static void conferirExemplo(String texto, String caminho, List<String> v) {
+        var email = EMAIL.matcher(texto);
+        while (email.find()) {
+            if (!email.group().endsWith("@exemplo.com")) {
+                v.add("exemplo com e-mail que não é @exemplo.com em " + caminho + ": " + email.group());
+            }
+        }
+        conferir(CPF, CPFS_DE_EXEMPLO, "CPF", texto, caminho, v);
+        conferir(CNPJ, CNPJS_DE_EXEMPLO, "CNPJ", texto, caminho, v);
+        conferir(CARTAO, CARTOES_DE_EXEMPLO, "número de cartão", texto, caminho, v);
+    }
+
+    private static void conferir(java.util.regex.Pattern padrao, Set<String> permitidos, String rotulo, String texto,
+            String caminho, List<String> v) {
+        var m = padrao.matcher(texto);
+        while (m.find()) {
+            String achado = m.group();
+            if (permitidos.stream().noneMatch(p -> digitos(p).equals(digitos(achado)))) {
+                v.add("exemplo com " + rotulo + " que não é o de teste em " + caminho + ": " + achado);
+            }
+        }
+    }
+
+    private static String digitos(String texto) {
+        return texto.replaceAll("\\D", "");
     }
 
     /** Todo {@code $ref} para um schema precisa apontar para um schema definido em {@code components}. */
