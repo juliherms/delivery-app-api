@@ -23,9 +23,8 @@ import tools.jackson.databind.json.JsonMapper;
 @io.quarkus.test.junit.QuarkusTest
 class OpenApiContratoApiTest {
 
-    /** Prefixos de caminho dos domínios ainda não documentados (fatia 8, T5). */
-    private static final List<String> PENDENTES = List.of(
-            "/api/v1/admin");
+    /** Prefixos de caminho dos domínios ainda não documentados (vazia desde o T5; some no T6). */
+    private static final List<String> PENDENTES = List.of();
 
     private static final String PROBLEM_JSON = "application/problem+json";
 
@@ -341,6 +340,44 @@ class OpenApiContratoApiTest {
                 refDe(resposta("post", "/api/v1/restaurantes/me/pedidos/{codigo}/recusar", "200"), "application/json"));
         assertEquals("#/components/schemas/EntregaResponse",
                 refDe(resposta("post", "/api/v1/entregas/{codigo}/aceitar", "200"), "application/json"));
+    }
+
+    /** Admin: 409 só nas duas mutações de estado; as listagens não têm 409 (O19). */
+    @Test
+    void deveDeclararOsCodigosDeRespostaSoOndeOcorremNoAdmin() {
+        Map<String, String> esperado = new java.util.LinkedHashMap<>();
+        esperado.put("get /api/v1/admin/restaurantes", "200 400 401 403 404");
+        esperado.put("patch /api/v1/admin/restaurantes/{codigo}/status", "200 400 401 403 404 409");
+        esperado.put("patch /api/v1/admin/entregadores/{codigo}/status", "200 400 401 403 404 409");
+        esperado.put("get /api/v1/admin/pedidos", "200 400 401 403 404");
+        esperado.put("post /api/v1/admin/pedidos/{codigo}/cancelar", "200 400 401 403 404 409");
+
+        conferirCodigos(esperado);
+    }
+
+    /** O6: todo endpoint de admin exige ADMIN e declara 401 e 403. */
+    @Test
+    void deveExigirOPapelAdminEDeclarar401E403EmTodoEndpointDeAdmin() {
+        int total = 0;
+        for (var caminho : mapa(doc().get("paths")).entrySet()) {
+            if (!caminho.getKey().startsWith("/api/v1/admin/")) {
+                continue;
+            }
+            for (var op : mapa(caminho.getValue()).entrySet()) {
+                total++;
+                String nome = op.getKey().toUpperCase() + " " + caminho.getKey();
+                assertEquals(List.of(Map.of("bearerAuth", List.of("ADMIN"))), mapa(op.getValue()).get("security"), nome);
+                var respostas = mapa(mapa(op.getValue()).get("responses"));
+                assertTrue(respostas.containsKey("401") && respostas.containsKey("403"), nome + " sem 401/403");
+            }
+        }
+        assertEquals(5, total, "operações de admin no contrato");
+        assertEquals("#/components/schemas/PaginaPedidoResumoResponse",
+                refDe(resposta("get", "/api/v1/admin/pedidos", "200"), "application/json"));
+        assertEquals("#/components/schemas/RestauranteResponse",
+                refDe(resposta("patch", "/api/v1/admin/restaurantes/{codigo}/status", "200"), "application/json"));
+        assertEquals("#/components/schemas/PedidoResponse",
+                refDe(resposta("post", "/api/v1/admin/pedidos/{codigo}/cancelar", "200"), "application/json"));
     }
 
     @Test
