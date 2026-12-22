@@ -70,38 +70,43 @@ public class MfaService {
      */
     @Transactional
     public DesafioResponse reenviar(UUID codigoDesafio) {
-        var desafio = repository.buscarPorCodigo(codigoDesafio).orElseThrow(MfaService::codigoInvalido);
+        var desafio = repository.buscarPorCodigoParaAtualizar(codigoDesafio).orElseThrow(MfaService::codigoInvalido);
         var agora = OffsetDateTime.now(relogio);
         if (!desafio.getUsuario().isAtivo() || desafio.esgotado(tentativasMaximas)) {
-            LOG.infof("Reenvio MFA recusado desafio=%s", desafio.getCodigo());
+            LOG.infof("Reenvio MFA recusado usuario=%s desafio=%s", desafio.getUsuario().getCodigo(), desafio.getCodigo());
             throw codigoInvalido();
         }
         if (!desafio.podeReenviar(agora, intervaloReenvio)) {
-            LOG.infof("Reenvio MFA antes do intervalo desafio=%s", desafio.getCodigo());
+            LOG.infof("Reenvio MFA antes do intervalo usuario=%s desafio=%s", desafio.getUsuario().getCodigo(),
+                    desafio.getCodigo());
             throw NegocioException.muitasRequisicoes(
                     "Aguarde " + intervaloReenvio.toSeconds() + " segundos para pedir um novo código.");
         }
         String codigo = codigos.gerar();
         desafio.renovar(codigos.hash(codigo), agora, validade);
         enviarCodigo(desafio.getUsuario(), codigo);
-        LOG.infof("Código MFA reenviado desafio=%s", desafio.getCodigo());
+        LOG.infof("Código MFA reenviado usuario=%s desafio=%s", desafio.getUsuario().getCodigo(), desafio.getCodigo());
         return new DesafioResponse(desafio.getCodigo(), desafio.getExpiraEm());
     }
 
-    /** O erro de código também confirma a transação, para que a tentativa errada fique registrada. */
+    /**
+     * O erro de código também confirma a transação, para que a tentativa errada fique registrada. O desafio é lido
+     * com lock: contar a tentativa e consumir o desafio acontecem uma requisição por vez.
+     */
     @Transactional(value = Transactional.TxType.REQUIRED, dontRollbackOn = NegocioException.class)
     public LoginResponse verificar(UUID codigoDesafio, String codigo) {
-        var desafio = repository.buscarPorCodigo(codigoDesafio).orElseThrow(MfaService::codigoInvalido);
+        var desafio = repository.buscarPorCodigoParaAtualizar(codigoDesafio).orElseThrow(MfaService::codigoInvalido);
         // Qualquer motivo de recusa devolve a mesma resposta, para não revelar qual falhou.
         if (!desafio.getUsuario().isAtivo()
                 || desafio.expirado(OffsetDateTime.now(relogio))
                 || desafio.esgotado(tentativasMaximas)) {
-            LOG.infof("Desafio MFA recusado desafio=%s", desafio.getCodigo());
+            LOG.infof("Desafio MFA recusado usuario=%s desafio=%s", desafio.getUsuario().getCodigo(), desafio.getCodigo());
             throw codigoInvalido();
         }
         if (!codigos.confere(codigo, desafio.getCodigoHash())) {
             desafio.registrarTentativaErrada();
-            LOG.infof("Código MFA incorreto desafio=%s tentativas=%d", desafio.getCodigo(), desafio.getTentativas());
+            LOG.infof("Código MFA incorreto usuario=%s desafio=%s tentativas=%d", desafio.getUsuario().getCodigo(),
+                    desafio.getCodigo(), desafio.getTentativas());
             throw codigoInvalido();
         }
         var usuario = desafio.getUsuario();
