@@ -11,7 +11,7 @@ public record ProblemDetails(
         @Schema(description = "Resumo curto do erro.", examples = "Dados inválidos") String title,
         @Schema(description = "Código HTTP da resposta.", examples = "400") int status,
         @Schema(description = "Explicação do erro, quando há.", examples = "Um ou mais campos são inválidos.") String detail,
-        @Schema(description = "Erros por campo; só em falha de validação.") List<Erro> errors) {
+        @Schema(description = "Erros por campo; em falha de validação e no 409 de e-mail, CPF ou CNPJ já cadastrado.") List<Erro> errors) {
 
     /** Tipo de mídia do erro: usado pelo tratamento de erros e pela documentação OpenAPI. */
     public static final String MEDIA_TYPE = "application/problem+json";

@@ -45,7 +45,8 @@ public class ClienteResource {
                     + "nem devolve token: o primeiro login, com o código de acesso da MFA, verifica o e-mail.")
     @APIResponse(responseCode = "201", description = "Cliente criado.", headers = @Header(name = "Location", description = "Caminho do recurso criado.", schema = @Schema(type = SchemaType.STRING)),
             content = @Content(schema = @Schema(implementation = ClienteResponse.class)))
-    @APIResponse(responseCode = "409", description = "E-mail ou CPF já cadastrado.")
+    @APIResponse(responseCode = "409", description = "E-mail ou CPF já cadastrado; errors[] diz qual campo "
+            + "(os dois, se ambos já existem).")
     public Response cadastrar(@NotNull(message = "Corpo da requisição é obrigatório") @Valid CadastrarClienteRequest request) {
         var cliente = service.cadastrar(request);
         return Response.created(URI.create("/clientes/me")).entity(ClienteResponse.de(cliente)).build();

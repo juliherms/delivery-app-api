@@ -3,6 +3,7 @@ package br.com.juliherms.auth.application;
 import br.com.juliherms.auth.domain.Perfil;
 import br.com.juliherms.auth.domain.Usuario;
 import br.com.juliherms.auth.infra.UsuarioRepository;
+import br.com.juliherms.shared.CampoDuplicado;
 import br.com.juliherms.shared.NegocioException;
 import br.com.juliherms.shared.Violacoes;
 import io.quarkus.elytron.security.common.BcryptUtil;
@@ -33,6 +34,12 @@ public class UsuarioService {
                 .orElseThrow(() -> NegocioException.naoEncontrado("Usuário não encontrado."));
     }
 
+    /** Para o cadastro apontar, numa só resposta, o e-mail e o documento repetidos. */
+    @Transactional
+    public boolean existeEmail(String email) {
+        return repository.existePorEmail(normalizarEmail(email));
+    }
+
     /** Participa da transação do chamador; se o cadastro posterior falhar, o usuário também é desfeito. */
     @Transactional
     public Usuario criar(String nome, String email, String senha, Perfil perfil) {
@@ -41,7 +48,7 @@ public class UsuarioService {
         }
         String emailNormalizado = normalizarEmail(email);
         if (repository.existePorEmail(emailNormalizado)) {
-            throw NegocioException.conflito("Email já cadastrado.");
+            throw NegocioException.duplicado(CampoDuplicado.EMAIL);
         }
         var usuario = new Usuario(nome.trim(), emailNormalizado, BcryptUtil.bcryptHash(senha), perfil);
         try {
@@ -49,7 +56,7 @@ public class UsuarioService {
         } catch (PersistenceException e) {
             // Corrida entre dois cadastros com o mesmo email: a constraint UNIQUE decide.
             if (Violacoes.ehUnicidade(e)) {
-                throw NegocioException.conflito("Email já cadastrado.");
+                throw NegocioException.duplicado(CampoDuplicado.EMAIL);
             }
             throw e;
         }

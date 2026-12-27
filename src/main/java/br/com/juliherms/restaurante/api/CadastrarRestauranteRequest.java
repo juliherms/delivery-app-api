@@ -18,7 +18,8 @@ public record CadastrarRestauranteRequest(
         @Schema(examples = "senhaSegura123", description = "De 8 a 72 caracteres; guardada só como hash.")
         @NotBlank @Size(min = 8, max = 72, message = "Senha deve ter entre 8 e 72 caracteres") String senha,
         @Schema(examples = "Pizzaria Bella Massa") @NotBlank @Size(max = 120) String nomeRestaurante,
-        @Schema(examples = "11.222.333/0001-81", description = "CNPJ válido (dígitos verificadores), com ou sem máscara.")
+        @Schema(examples = "11.222.333/0001-81", description = "CNPJ numérico ou alfanumérico: 12 letras ou dígitos e 2 dígitos verificadores, "
+                + "com ou sem máscara (. / -); outros caracteres são rejeitados. Gravado em maiúsculas, sem máscara.")
         @NotBlank @Cnpj String cnpj,
         @NotNull @Valid EnderecoRequest endereco,
         @Schema(examples = "7.50", description = "Taxa de entrega fixa, em reais.")

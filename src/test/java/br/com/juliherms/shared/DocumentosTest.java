@@ -2,8 +2,11 @@ package br.com.juliherms.shared;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import org.junit.jupiter.api.Test;
 
 class DocumentosTest {
@@ -41,6 +44,46 @@ class DocumentosTest {
         assertFalse(Documentos.cnpjValido("11.222.333/0001-82"));
         assertFalse(Documentos.cnpjValido("00.000.000/0000-00"));
         assertFalse(Documentos.cnpjValido(null));
+    }
+
+    @Test
+    void deveAceitarCnpjAlfanumericoComOuSemMascaraEmQualquerCaixa() {
+        assertTrue(Documentos.cnpjValido("12.ABC.345/01DE-35"));
+        assertTrue(Documentos.cnpjValido("ab12cd34ef5602"));
+        assertTrue(Documentos.cnpjValido("  12ABC34501DE35  "));
+    }
+
+    @Test
+    void deveRejeitarCnpjAlfanumericoComDigitoVerificadorErradoOuComLetra() {
+        assertFalse(Documentos.cnpjValido("12ABC34501DE36"));
+        assertFalse(Documentos.cnpjValido("12ABC34501DEA5"));
+    }
+
+    @Test
+    void deveRejeitarCnpjComCaracteresIndevidosEmVezDeDescartaLos() {
+        assertFalse(Documentos.cnpjValido("11.222.333/0001-81abc"));
+        assertFalse(Documentos.cnpjValido("12 ABC 345 01DE 35"));
+        assertFalse(Documentos.cnpjValido("11.222.333/0001-81\t"));
+        assertFalse(Documentos.cnpjValido("12ÁBC34501DE35"));
+    }
+
+    /** O "s longo" (U+017F) vira "S" na conversão para maiúsculas; a validação precisa vir antes dela. */
+    @Test
+    void deveRejeitarCaractereQueSoViraLetraAsciiEmMaiusculas() {
+        assertNull(Documentos.normalizarCnpj("\u017F2ABC34501DE35"));
+        assertNull(Documentos.normalizarCnpj("\u0131"));
+    }
+
+    /** O cadastro é público e o campo não tem limite de tamanho: a conferência precisa ser linear. */
+    @Test
+    void deveRejeitarEntradaLongaSemDemorar() {
+        String longa = " ".repeat(200_000) + "!";
+        assertTimeoutPreemptively(Duration.ofSeconds(2), () -> assertNull(Documentos.normalizarCnpj(longa)));
+    }
+
+    @Test
+    void deveNormalizarCnpjParaMaiusculasSemMascara() {
+        assertEquals("12ABC34501DE35", Documentos.normalizarCnpj(" 12.abc.345/01de-35 "));
     }
 
     @Test

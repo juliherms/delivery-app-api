@@ -143,6 +143,21 @@ class ContratoOpenApiGuardaTest {
     }
 
     @Test
+    void deveRecusarExemploComCnpjAlfanumericoQueNaoEODeTeste() {
+        String schemas = "{\"ProblemDetails\":{\"type\":\"object\"},\"Pessoa\":{\"properties\":{"
+                + "\"mascarado\":{\"examples\":[\"12.ABC.345/01DE-35\"]},"
+                + "\"semMascara\":{\"examples\":[\"ab12cd34ef5602\"]}}}}";
+        var d = doc("{\"/api/v1/x\":{\"get\":" + operacao("X", "[\"X\"]", null, "{\"200\":{\"description\":\"ok\"}}") + "}}",
+                schemas);
+
+        var v = ContratoOpenApi.violacoes(d, List.of(), Set.of("GET /api/v1/x"));
+
+        assertEquals(2, v.size(), v.toString());
+        assertTrue(v.stream().anyMatch(s -> s.contains("CNPJ") && s.contains("12.ABC.345/01DE-35")));
+        assertTrue(v.stream().anyMatch(s -> s.contains("CNPJ") && s.contains("ab12cd34ef5602")));
+    }
+
+    @Test
     void deveMontarOCaminhoDoCodigoComPrefixoBarrasERegexDeParametro() {
         assertEquals("/api/v1/pedidos/{codigo}/cancelar", ContratoOpenApi.normalizar("/pedidos", "{codigo}/cancelar"));
         assertEquals("/api/v1/auth", ContratoOpenApi.normalizar("auth/", ""));

@@ -47,7 +47,8 @@ public class EntregadorResource {
     @APIResponse(responseCode = "201", description = "Entregador cadastrado.",
             headers = @Header(name = "Location", description = "Caminho do recurso criado.", schema = @Schema(type = SchemaType.STRING)),
             content = @Content(schema = @Schema(implementation = EntregadorResponse.class)))
-    @APIResponse(responseCode = "409", description = "CPF ou e-mail já cadastrado.")
+    @APIResponse(responseCode = "409", description = "E-mail ou CPF já cadastrado; errors[] diz qual campo "
+            + "(os dois, se ambos já existem).")
     public Response cadastrar(@NotNull(message = "Corpo da requisição é obrigatório") @Valid CadastrarEntregadorRequest request) {
         var entregador = service.cadastrar(request);
         return Response.created(URI.create("/entregadores/" + entregador.getCodigo()))

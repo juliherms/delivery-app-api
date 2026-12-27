@@ -5,6 +5,7 @@ import br.com.juliherms.auth.domain.Perfil;
 import br.com.juliherms.entrega.api.CadastrarEntregadorRequest;
 import br.com.juliherms.entrega.domain.Entregador;
 import br.com.juliherms.entrega.infra.EntregadorRepository;
+import br.com.juliherms.shared.CampoDuplicado;
 import br.com.juliherms.shared.Documentos;
 import br.com.juliherms.shared.NegocioException;
 import br.com.juliherms.shared.StatusAprovacao;
@@ -12,6 +13,7 @@ import br.com.juliherms.shared.Violacoes;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
+import java.util.ArrayList;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 
@@ -31,8 +33,15 @@ public class EntregadorService {
     @Transactional
     public Entregador cadastrar(CadastrarEntregadorRequest request) {
         String cpf = Documentos.somenteDigitos(request.cpf());
+        var repetidos = new ArrayList<CampoDuplicado>();
+        if (usuarios.existeEmail(request.email())) {
+            repetidos.add(CampoDuplicado.EMAIL);
+        }
         if (repository.existePorCpf(cpf)) {
-            throw NegocioException.conflito("CPF já cadastrado.");
+            repetidos.add(CampoDuplicado.CPF);
+        }
+        if (!repetidos.isEmpty()) {
+            throw NegocioException.duplicado(repetidos);
         }
         var usuario = usuarios.criar(request.nome(), request.email(), request.senha(), Perfil.ENTREGADOR);
         var entregador = new Entregador(usuario, cpf, request.veiculo().trim());
@@ -40,7 +49,7 @@ public class EntregadorService {
             repository.persistAndFlush(entregador);
         } catch (PersistenceException e) {
             if (Violacoes.ehUnicidade(e)) {
-                throw NegocioException.conflito("CPF já cadastrado.");
+                throw NegocioException.duplicado(CampoDuplicado.CPF);
             }
             throw e;
         }
