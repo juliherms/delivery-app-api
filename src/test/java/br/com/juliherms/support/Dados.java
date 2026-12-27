@@ -44,6 +44,23 @@ public final class Dados {
         }
     }
 
+    /** CNPJ com letras na raiz, sem máscara, em maiúsculas. */
+    public static String cnpjAlfanumerico() {
+        var r = ThreadLocalRandom.current();
+        while (true) {
+            var base = new StringBuilder("AB");
+            for (int i = 0; i < 10; i++) {
+                base.append("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ".charAt(r.nextInt(36)));
+            }
+            for (int dv = 0; dv < 100; dv++) {
+                String c = base + String.format("%02d", dv);
+                if (Documentos.cnpjValido(c)) {
+                    return c;
+                }
+            }
+        }
+    }
+
     public static Map<String, Object> endereco() {
         var e = new HashMap<String, Object>();
         e.put("logradouro", "Rua das Flores");

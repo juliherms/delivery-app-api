@@ -5,6 +5,7 @@ import br.com.juliherms.auth.domain.Perfil;
 import br.com.juliherms.restaurante.api.CadastrarRestauranteRequest;
 import br.com.juliherms.restaurante.domain.Restaurante;
 import br.com.juliherms.restaurante.infra.RestauranteRepository;
+import br.com.juliherms.shared.CampoDuplicado;
 import br.com.juliherms.shared.Documentos;
 import br.com.juliherms.shared.NegocioException;
 import br.com.juliherms.shared.Pagina;
@@ -13,6 +14,7 @@ import br.com.juliherms.shared.Violacoes;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.persistence.PersistenceException;
 import jakarta.transaction.Transactional;
+import java.util.ArrayList;
 import java.util.UUID;
 import org.jboss.logging.Logger;
 
@@ -31,9 +33,16 @@ public class RestauranteService {
 
     @Transactional
     public Restaurante cadastrar(CadastrarRestauranteRequest request) {
-        String cnpj = Documentos.somenteDigitos(request.cnpj());
+        String cnpj = Documentos.normalizarCnpj(request.cnpj());
+        var repetidos = new ArrayList<CampoDuplicado>();
+        if (usuarios.existeEmail(request.email())) {
+            repetidos.add(CampoDuplicado.EMAIL);
+        }
         if (repository.existePorCnpj(cnpj)) {
-            throw NegocioException.conflito("CNPJ já cadastrado.");
+            repetidos.add(CampoDuplicado.CNPJ);
+        }
+        if (!repetidos.isEmpty()) {
+            throw NegocioException.duplicado(repetidos);
         }
         var dono = usuarios.criar(request.nomeResponsavel(), request.email(), request.senha(), Perfil.RESTAURANTE);
         var restaurante = new Restaurante(dono, request.nomeRestaurante().trim(), cnpj,
@@ -42,7 +51,7 @@ public class RestauranteService {
             repository.persistAndFlush(restaurante);
         } catch (PersistenceException e) {
             if (Violacoes.ehUnicidade(e)) {
-                throw NegocioException.conflito("CNPJ já cadastrado.");
+                throw NegocioException.duplicado(CampoDuplicado.CNPJ);
             }
             throw e;
         }

@@ -1,5 +1,6 @@
 package br.com.juliherms;
 
+import static org.hamcrest.Matchers.contains;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.endsWith;
 import static org.hamcrest.Matchers.equalTo;
@@ -11,9 +12,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import br.com.juliherms.support.Api;
 import br.com.juliherms.support.Dados;
 import io.quarkus.test.junit.QuarkusTest;
+import io.restassured.response.ExtractableResponse;
+import io.restassured.response.Response;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -106,6 +109,107 @@ class CadastroApiTest {
     }
 
     @Test
+    void deveIndicarSomenteOEmailRepetidoNosTresCadastros() {
+        String email = Dados.email();
+        Api.post("/clientes", Dados.cliente(email, Dados.cpf())).statusCode(201);
+        for (var tentativa : List.of(
+                Map.entry("/clientes", Dados.cliente(email, Dados.cpf())),
+                Map.entry("/restaurantes", Dados.restaurante(email, Dados.cnpj())),
+                Map.entry("/entregadores", Dados.entregador(email, Dados.cpf())))) {
+            conflito(tentativa.getKey(), tentativa.getValue(), "Email já cadastrado.", "email");
+        }
+    }
+
+    @Test
+    void deveIndicarSomenteOCpfRepetidoSemGravarNada() {
+        String cpfCliente = Dados.cpf();
+        Api.post("/clientes", Dados.cliente(Dados.email(), cpfCliente)).statusCode(201);
+        String email = Dados.email();
+        conflito("/clientes", Dados.cliente(email, cpfCliente), "CPF já cadastrado.", "cpf");
+        Api.post("/clientes", Dados.cliente(email, Dados.cpf())).statusCode(201);
+
+        String cpfEntregador = Dados.cpf();
+        Api.post("/entregadores", Dados.entregador(Dados.email(), cpfEntregador)).statusCode(201);
+        email = Dados.email();
+        conflito("/entregadores", Dados.entregador(email, cpfEntregador), "CPF já cadastrado.", "cpf");
+        Api.post("/entregadores", Dados.entregador(email, Dados.cpf())).statusCode(201);
+    }
+
+    @Test
+    void deveIndicarOEmailEODocumentoQuandoOsDoisJaExistem() {
+        String email = Dados.email();
+        String cpfCliente = Dados.cpf();
+        Api.post("/clientes", Dados.cliente(email, cpfCliente)).statusCode(201);
+        conflito("/clientes", Dados.cliente(email, cpfCliente),
+                "Email já cadastrado. CPF já cadastrado.", "email", "cpf");
+
+        String cpfEntregador = Dados.cpf();
+        Api.post("/entregadores", Dados.entregador(Dados.email(), cpfEntregador)).statusCode(201);
+        conflito("/entregadores", Dados.entregador(email, cpfEntregador),
+                "Email já cadastrado. CPF já cadastrado.", "email", "cpf");
+
+        String cnpj = Dados.cnpj();
+        Api.post("/restaurantes", Dados.restaurante(Dados.email(), cnpj)).statusCode(201);
+        conflito("/restaurantes", Dados.restaurante(email, cnpj),
+                "Email já cadastrado. CNPJ já cadastrado.", "email", "cnpj")
+                .body("type", equalTo("about:blank"))
+                .body("title", equalTo("Conflito"))
+                .body("errors.mensagem", contains("Email já cadastrado.", "CNPJ já cadastrado."));
+    }
+
+    @Test
+    void deveValidarOCorpoAntesDeChecarDuplicidade() {
+        String email = Dados.email();
+        Api.post("/clientes", Dados.cliente(email, Dados.cpf())).statusCode(201);
+        Api.post("/restaurantes", Dados.restaurante(email, "12ABC34501DE36"))
+                .statusCode(400)
+                .body("errors.campo", contains("cnpj"));
+    }
+
+    @Test
+    void deveGravarCnpjEmMaiusculasSemMascara() {
+        for (var caso : List.of(
+                Map.entry("12.ABC.345/01DE-35", "12ABC34501DE35"),
+                Map.entry("ab12cd34ef5602", "AB12CD34EF5602"),
+                Map.entry("11.222.333/0001-81", "11222333000181"))) {
+            Api.post("/restaurantes", Dados.restaurante(Dados.email(), caso.getKey()))
+                    .statusCode(201)
+                    .body("cnpj", equalTo(caso.getValue()));
+        }
+    }
+
+    @Test
+    void deveRejeitarCnpjForaDoFormato() {
+        for (String cnpj : List.of("12ABC34501DE36", "11.222.333/0001-81abc", "12ABC34501DEA5",
+                "12 ABC 345 01DE 35")) {
+            Api.post("/restaurantes", Dados.restaurante(Dados.email(), cnpj))
+                    .statusCode(400)
+                    .body("errors.campo", contains("cnpj"));
+        }
+    }
+
+    @Test
+    void deveTratarComoMesmoCnpjOEnviadoEmMinusculasEComMascara() {
+        String cnpj = Dados.cnpjAlfanumerico();
+        Api.post("/restaurantes", Dados.restaurante(Dados.email(), cnpj)).statusCode(201);
+        String mascarado = (cnpj.substring(0, 2) + "." + cnpj.substring(2, 5) + "." + cnpj.substring(5, 8) + "/"
+                + cnpj.substring(8, 12) + "-" + cnpj.substring(12)).toLowerCase(java.util.Locale.ROOT);
+        String email = Dados.email();
+        conflito("/restaurantes", Dados.restaurante(email, mascarado), "CNPJ já cadastrado.", "cnpj");
+        Api.post("/restaurantes", Dados.restaurante(email, Dados.cnpj())).statusCode(201);
+    }
+
+    private static io.restassured.response.ValidatableResponse conflito(String caminho, Object corpo, String detalhe,
+            String... campos) {
+        return Api.post(caminho, corpo)
+                .statusCode(409)
+                .contentType("application/problem+json")
+                .body("status", equalTo(409))
+                .body("detail", equalTo(detalhe))
+                .body("errors.campo", contains(campos));
+    }
+
+    @Test
     void deveCadastrarEntregadorPendenteEIndisponivel() {
         Api.post("/entregadores", Dados.entregador(Dados.email(), Dados.cpf()))
                 .statusCode(201)
@@ -145,24 +249,44 @@ class CadastroApiTest {
     @Test
     void deveAceitarApenasUmCadastroQuandoDoisChegamJuntosComOMesmoEmail() throws Exception {
         String email = Dados.email();
+        disputar("/clientes", "email", Dados.cliente(email, Dados.cpf()), Dados.cliente(email, Dados.cpf()));
+    }
+
+    @Test
+    void deveAceitarApenasUmCadastroQuandoDoisChegamJuntosComOMesmoCpf() throws Exception {
+        String cpf = Dados.cpf();
+        disputar("/clientes", "cpf", Dados.cliente(Dados.email(), cpf), Dados.cliente(Dados.email(), cpf));
+        String outro = Dados.cpf();
+        disputar("/entregadores", "cpf", Dados.entregador(Dados.email(), outro), Dados.entregador(Dados.email(), outro));
+    }
+
+    @Test
+    void deveAceitarApenasUmCadastroQuandoDoisChegamJuntosComOMesmoCnpj() throws Exception {
+        String cnpj = Dados.cnpj();
+        disputar("/restaurantes", "cnpj", Dados.restaurante(Dados.email(), cnpj),
+                Dados.restaurante(Dados.email(), cnpj));
+    }
+
+    /** Dois cadastros ao mesmo tempo: um {@code 201} e um {@code 409} que diz qual campo se repetiu. */
+    private static void disputar(String caminho, String campo, Object primeiro, Object segundo) throws Exception {
         var largada = new CountDownLatch(1);
         var executor = Executors.newFixedThreadPool(2);
-        List<Future<Integer>> resultados = new ArrayList<>();
-        for (int i = 0; i < 2; i++) {
-            var corpo = Dados.cliente(email, Dados.cpf());
-            Callable<Integer> tarefa = () -> {
+        List<Future<ExtractableResponse<Response>>> resultados = new ArrayList<>();
+        for (Object corpo : List.of(primeiro, segundo)) {
+            resultados.add(executor.submit(() -> {
                 largada.await();
-                return Api.post("/clientes", corpo).extract().statusCode();
-            };
-            resultados.add(executor.submit(tarefa));
+                return Api.post(caminho, corpo).extract();
+            }));
         }
         largada.countDown();
-        List<Integer> status = new ArrayList<>();
+        List<ExtractableResponse<Response>> respostas = new ArrayList<>();
         for (var f : resultados) {
-            status.add(f.get());
+            respostas.add(f.get());
         }
         executor.shutdown();
-        assertEquals(1, status.stream().filter(s -> s == 201).count(), "status: " + status);
-        assertEquals(1, status.stream().filter(s -> s == 409).count(), "status: " + status);
+        var status = respostas.stream().map(ExtractableResponse::statusCode).sorted().toList();
+        assertEquals(List.of(201, 409), status);
+        var conflito = respostas.stream().filter(r -> r.statusCode() == 409).findFirst().orElseThrow();
+        assertEquals(List.of(campo), conflito.jsonPath().getList("errors.campo"));
     }
 }

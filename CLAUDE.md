@@ -129,10 +129,12 @@ Dentro de cada módulo:
 - Produto: preço > 0 e ≤ 99999999.99; nome único dentro da categoria (`409`); descrição até 500 caracteres. Produto é apagado de vez; categoria só pode ser apagada se estiver vazia (`422`).
 - O `ADMIN` faz `PENDENTE_APROVACAO → ATIVO | BLOQUEADO` e `ATIVO ↔ BLOQUEADO`, nunca volta a pendente. **Bloquear fecha o restaurante** (`aberto = false`) e não cancela pedidos em andamento; só impede pedidos novos.
 - Recursos são identificados na URL pelo `codigo` (UUID), nunca pelo id numérico.
+- **CNPJ alfanumérico** (fatia 10): as 12 primeiras posições aceitam letras `A-Z` e dígitos, e os 2 dígitos verificadores são numéricos (cada caractere vale o código ASCII menos 48, com os mesmos pesos); CNPJ só numérico continua válido. A entrada é **estrita**: letras maiúsculas ou minúsculas e dígitos, com ou sem máscara (`.`, `/`, `-`) e espaços nas pontas; qualquer outro caractere é `400` no campo `cnpj`. Grava em maiúsculas e sem máscara, e a resposta devolve assim. O CPF não muda.
 
 **Cadastro de cliente**
 - Pedido só pode ser feito por usuário autenticado com perfil `CLIENTE`.
 - Email e CPF são únicos; o CPF deve ser validado (dígitos verificadores).
+- **Duplicidade nos cadastros** (cliente, restaurante e entregador; fatia 10): o `409` traz `errors[]` com `campo` (`email`, `cpf` ou `cnpj`) e `mensagem`. Se e-mail e documento já existem, a mesma resposta traz os dois e o `detail` junta as mensagens; em cadastros simultâneos (corrida) pode vir só um.
 - Senha: mínimo de 8 caracteres e armazenada **somente** como hash bcrypt.
 
 **MFA do cliente (verificação do e-mail e código de acesso)** — fatia 7
@@ -254,7 +256,7 @@ Base: `/api/v1`. JSON em `camelCase`. Datas em ISO-8601 com fuso (`OffsetDateTim
 ### Convenções de API
 
 - Listagens são **paginadas** (`page`, `size`, padrão 20, máximo 100) e retornam `{ content, page, size, totalElements }`.
-- Erros seguem o **RFC 7807 (Problem Details)**: `type`, `title`, `status`, `detail`, `errors[]` (para validação).
+- Erros seguem o **RFC 7807 (Problem Details)**: `type`, `title`, `status`, `detail`, `errors[]` (para validação e para o `409` de e-mail, CPF ou CNPJ já cadastrado; os demais `409` não o trazem).
   Isso vale para **todo** erro de entrada: JSON malformado, tipo errado, enum inválido (`400`, título "Corpo da requisição inválido", sem expor classes internas) e corpo ausente (`400`, `errors[].campo = "corpo"`). Todo parâmetro de corpo de um Resource é `@NotNull @Valid`.
 - `401` (sem token ou token inválido) e `403` (perfil sem permissão) vêm da camada de segurança do Quarkus e saem **sem corpo**; o contrato OpenAPI os documenta assim. O `401` do login e da MFA é de negócio e sai com Problem Details.
 - Códigos: `201` + header `Location` na criação, `204` sem corpo, `400` validação, `401` sem token, `403` sem permissão, `404` não encontrado, `409` conflito/transição inválida, `422` regra de negócio violada.

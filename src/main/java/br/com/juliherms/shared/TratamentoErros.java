@@ -14,7 +14,7 @@ public class TratamentoErros {
 
     @ServerExceptionMapper
     public RestResponse<ProblemDetails> negocio(NegocioException e) {
-        var corpo = new ProblemDetails("about:blank", e.getTitulo(), e.getStatus(), e.getMessage(), null);
+        var corpo = new ProblemDetails("about:blank", e.getTitulo(), e.getStatus(), e.getMessage(), e.getErros());
         return resposta(e.getStatus(), corpo);
     }
 

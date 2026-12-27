@@ -55,7 +55,8 @@ public class RestauranteResource {
                     + "(ATIVO). O dono já pode montar o cardápio, mas não pode abrir o restaurante antes da aprovação.")
     @APIResponse(responseCode = "201", description = "Restaurante e dono criados.", headers = @Header(name = "Location", description = "Caminho do recurso criado.", schema = @Schema(type = SchemaType.STRING)),
             content = @Content(schema = @Schema(implementation = RestauranteResponse.class)))
-    @APIResponse(responseCode = "409", description = "E-mail ou CNPJ já cadastrado.")
+    @APIResponse(responseCode = "409", description = "E-mail ou CNPJ já cadastrado; errors[] diz qual campo "
+            + "(os dois, se ambos já existem).")
     public Response cadastrar(@NotNull(message = "Corpo da requisição é obrigatório") @Valid CadastrarRestauranteRequest request) {
         var restaurante = service.cadastrar(request);
         return Response.created(URI.create("/restaurantes/" + restaurante.getCodigo()))

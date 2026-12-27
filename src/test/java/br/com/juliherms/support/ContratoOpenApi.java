@@ -27,7 +27,8 @@ public final class ContratoOpenApi {
     private static final Set<String> CARTOES_DE_EXEMPLO = Set.of("4111111111111111");
     private static final java.util.regex.Pattern EMAIL = java.util.regex.Pattern.compile("[\\w.+-]+@[\\w.-]+");
     private static final java.util.regex.Pattern CPF = java.util.regex.Pattern.compile("\\b\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}\\b|\\b\\d{11}\\b");
-    private static final java.util.regex.Pattern CNPJ = java.util.regex.Pattern.compile("\\b\\d{2}\\.\\d{3}\\.\\d{3}/\\d{4}-\\d{2}\\b|\\b\\d{14}\\b");
+    private static final java.util.regex.Pattern CNPJ = java.util.regex.Pattern.compile(
+            "\\b[A-Za-z0-9]{2}\\.[A-Za-z0-9]{3}\\.[A-Za-z0-9]{3}/[A-Za-z0-9]{4}-\\d{2}\\b|\\b[A-Za-z0-9]{12}\\d{2}\\b");
     private static final java.util.regex.Pattern CARTAO = java.util.regex.Pattern.compile("\\b(?:\\d{13}|\\d{15,19})\\b");
     private static final Set<String> CAMPOS_PROIBIDOS = Set.of("senhahash", "senha", "cvv", "numerocartao", "numerocompleto");
 
@@ -186,14 +187,26 @@ public final class ContratoOpenApi {
         var m = padrao.matcher(texto);
         while (m.find()) {
             String achado = m.group();
-            if (permitidos.stream().noneMatch(p -> digitos(p).equals(digitos(achado)))) {
+            if (pareceTextoComum(achado)) {
+                continue;
+            }
+            if (permitidos.stream().noneMatch(p -> semMascara(p).equals(semMascara(achado)))) {
                 v.add("exemplo com " + rotulo + " que não é o de teste em " + caminho + ": " + achado);
             }
         }
     }
 
-    private static String digitos(String texto) {
-        return texto.replaceAll("\\D", "");
+    /**
+     * Sem máscara e com letras, 14 caracteres que terminam em 2 dígitos também descrevem textos como
+     * {@code senhaSegura123}; só é tratado como CNPJ o que passa nos dígitos verificadores.
+     */
+    private static boolean pareceTextoComum(String achado) {
+        return achado.matches("[A-Za-z0-9]+") && !achado.matches("[0-9]+")
+                && !br.com.juliherms.shared.Documentos.cnpjValido(achado);
+    }
+
+    private static String semMascara(String texto) {
+        return texto.replaceAll("[./-]", "").toUpperCase(java.util.Locale.ROOT);
     }
 
     /** Todo {@code $ref} para um schema precisa apontar para um schema definido em {@code components}. */
